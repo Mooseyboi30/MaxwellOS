@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_mines",name="Minesweeper",legacyTab="mines",width=512,height=512,
+    open=function(api) api.legacy("open","mines") end,
+    draw=function(api) api.legacy("draw","mines") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","mines",x,y,right) end,
+    key=function(api,key) api.legacy("key","mines",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","mines") end end,
+    close=function(api) api.legacy("close","mines") end
+}

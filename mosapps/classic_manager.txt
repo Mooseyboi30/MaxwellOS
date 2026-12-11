@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_manager",name="App Manager",legacyTab="manager",width=512,height=512,
+    open=function(api) api.legacy("open","manager") end,
+    draw=function(api) api.legacy("draw","manager") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","manager",x,y,right) end,
+    key=function(api,key) api.legacy("key","manager",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","manager") end end,
+    close=function(api) api.legacy("close","manager") end
+}

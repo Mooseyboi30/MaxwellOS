@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_squadron",name="Star Squadron",legacyTab="squadron",width=512,height=512,
+    open=function(api) api.legacy("open","squadron") end,
+    draw=function(api) api.legacy("draw","squadron") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","squadron",x,y,right) end,
+    key=function(api,key) api.legacy("key","squadron",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","squadron") end end,
+    close=function(api) api.legacy("close","squadron") end
+}

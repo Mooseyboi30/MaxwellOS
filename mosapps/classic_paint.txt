@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_paint",name="Paint",legacyTab="paint",width=512,height=512,
+    open=function(api) api.legacy("open","paint") end,
+    draw=function(api) api.legacy("draw","paint") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","paint",x,y,right) end,
+    key=function(api,key) api.legacy("key","paint",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","paint") end end,
+    close=function(api) api.legacy("close","paint") end
+}

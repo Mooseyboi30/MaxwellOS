@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_trail",name="Oregon Trail",legacyTab="trail",width=512,height=512,
+    open=function(api) api.legacy("open","trail") end,
+    draw=function(api) api.legacy("draw","trail") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","trail",x,y,right) end,
+    key=function(api,key) api.legacy("key","trail",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","trail") end end,
+    close=function(api) api.legacy("close","trail") end
+}

@@ -1,0 +1,1267 @@
+        local order={T.focus}
+        for i=#T.windows,1,-1 do if i~=T.focus then order[#order+1]=i end end
+        for _,i in ipairs(order) do
+            local win=T.windows[i]
+            if win and inside(x,y,win.x,win.y,win.w,win.h) then
+                if i~=T.focus then T.focusWindow(i) end
+                if y<win.y+24 then
+                    if x>=win.x+win.w-20 then T.closeWindow(i)
+                    elseif x>=win.x+win.w-44 then C.open(win.tab==false and nil or win.tab)
+                    else T.windowDrag={win=win,dx=x-win.x,dy=y-win.y} end
+                else C.clickWindow(win,(x-win.x-2)/(win.w-4)*512,(y-win.y-26)/(win.h-28)*512,right) end
+                return
+            end
+        end
+    end
+    function T.handles(tab) return tab=="manager" or tab=="notifications" or tab=="profile" or tab=="dashboard" or tab=="windows" end
+    function T.draw(tab)
+        if tab=="manager" then T.drawManager()
+        elseif tab=="notifications" then T.drawNotifications()
+        elseif tab=="profile" then T.drawProfile()
+        elseif tab=="dashboard" then T.drawDashboard()
+        else T.drawWindows() end
+    end
+    function T.click(tab,x,y,right)
+        if tab=="windows" then T.windowClick(x,y,right)
+        elseif tab=="manager" then
+            if y>=110 and y<306 then T.selected=math.min(#T.all,T.top+math.floor((y-110)/28))
+            elseif y>=383 and y<413 then T.managerAction(({"open","reload","disable","pin"})[math.floor((x-20)/120)+1]) end
+        elseif tab=="notifications" and y>=112 and y<142 then
+            if x<250 then state.dnd=not state.dnd;save("maxwellos_desktop.json",state)
+            else T.notes={};T.seen={};save("maxwellos_notifications.json",T.notes) end
+        elseif tab=="profile" then
+            if y>=230 and y<260 then T.exportProfile() elseif y>=275 and y<305 then T.importProfile() end
+        elseif tab=="dashboard" and x>=260 and y>=120 and y<400 then
+            local index=math.floor((y-120)/70)+1;T.selected=index;T.requestDashboard(index,T.dashboard.outputs[index]==0 and 1 or 0)
+        end
+    end
+    function T.key(tab,key,enter,character)
+        if tab=="windows" then
+            if T.windowPicker then
+                local choices=T.windowOptions()
+                if key==17 then T.windowPick=math.max(1,(T.windowPick or 1)-1)
+                elseif key==18 then T.windowPick=math.min(#choices,(T.windowPick or 1)+1)
+                elseif key==27 or key==169 then T.windowPicker=false
+                elseif enter then local entry=choices[T.windowPick or 1];if entry then T.windowPicker=false;T.openWindow(entry.tab) end end
+                return
+            end
+            local win=T.windows[T.focus]
+            if win then C.keyWindow(win,key) end
+        elseif tab=="manager" then
+            if key==17 then T.selected=math.max(1,T.selected-1) elseif key==18 then T.selected=math.min(#T.all,T.selected+1)
+            elseif enter then T.managerAction("open") elseif key==114 or key==82 then T.managerAction("reload")
+            elseif key==100 or key==68 then T.managerAction("disable") elseif key==112 or key==80 then T.managerAction("pin") end
+        elseif tab=="notifications" then
+            if key==17 then T.top=math.max(1,T.top-1) elseif key==18 then T.top=T.top+1
+            elseif key==100 or key==68 then state.dnd=not state.dnd;save("maxwellos_desktop.json",state)
+            elseif key==99 or key==67 then T.notes={};T.seen={};save("maxwellos_notifications.json",T.notes) end
+        elseif tab=="profile" then
+            if key==101 or key==69 then T.exportProfile() elseif key==105 or key==73 then T.importProfile() end
+        elseif tab=="dashboard" then
+            if key==17 then T.selected=math.max(1,T.selected-1) elseif key==18 then T.selected=math.min(4,T.selected+1)
+            elseif enter then local value=tonumber(T.number);if value and value==value and math.abs(value)<=1000000 then T.requestDashboard(T.selected,value);T.number="" end
+            elseif key==8 or key==127 then T.number=(T.number or ""):sub(1,-2)
+            elseif character and #((T.number) or "")<12 and character:find("[0-9.-]") then T.number=(T.number or "")..character end
+        end
+    end
+    hook.add("think","maxwellos_desktop_tools",function()
+        if not C.running() then T.drag=nil;T.windowDrag=nil;return end
+        local x,y,held=C.pointer()
+        if C.tab()~="menu" then T.drag=nil end
+        if T.drag then
+            local drag=T.drag
+            if x and (math.abs(x-drag.x)>5 or math.abs(y-drag.y)>5) then drag.moved=true end
+            if not held then
+                if drag.moved and x then
+                    local column,row=math.floor((x-8)/82),math.floor((y-38)/62)
+                    local target=((C.desktopTop() or 0)+column)*7+row+1
+                    if column>=0 and column<6 and row>=0 and row<7 then
+                        local entries=C.entries();local moving=table.remove(entries,drag.index)
+                        if moving then table.insert(entries,math.min(#entries+1,target),moving);state.order={}
+                            for _,entry in ipairs(entries) do state.order[#state.order+1]=entry.tab end
+                            save("maxwellos_desktop.json",state);T.applyOrder()
+                        end
+                    end
+                elseif not drag.moved and T.lastClick==drag.tab and timer.curtime()-(T.lastClickAt or 0)<0.4 then C.open(drag.tab)
+                else T.lastClick,T.lastClickAt=drag.tab,timer.curtime() end
+                T.drag=nil
+            end
+        end
+        if T.windowDrag then
+            if held and x then
+                local drag=T.windowDrag;drag.win.x=math.max(4,math.min(508-drag.win.w,x-drag.dx));drag.win.y=math.max(112,math.min(472-drag.win.h,y-drag.dy))
+            else T.windowDrag=nil end
+        end
+        for i=#T.windows,1,-1 do if T.windows[i].closeRequested then T.closeWindow(i) end end
+        if C.tab()=="dashboard" and timer.curtime()>=(T.nextDashboard or 0) then T.nextDashboard=timer.curtime()+0.5;T.requestDashboard() end
+        if C.tab()=="windows" then
+            local win=T.windows[T.focus]
+            if win and type(win.tab)=="string" and win.tab:sub(1,4)=="mos:" then
+                local app=C.host.active
+                if app then
+                    C.host.pumpCompanions();C.host.processReplies(app)
+                    if app.reloadRequested then C.host.reloadActive()
+                    elseif not app.waitingCompanions and not app.error then
+                        local now=timer.curtime();C.host.call(app,"update",math.min(0.05,math.max(0,now-(T.appTick or now))),now);T.appTick=now
+                    end
+                end
+            end
+        end
+    end)
+    hook.add("removed","maxwellos_window_cleanup",function()
+        for _,win in ipairs(T.windows) do if render.renderTargetExists(win.target) then render.destroyRenderTarget(win.target) end end
+    end)
+    return T
+end
+
+end)()({
+    host=PHONE.appHost,paint=PHONE.paint,
+    theme=function() return {background=background,panel=panel,accent=accent,text=ink,muted=muted} end,
+    label=function(x,y,text,color) label(x,y,text,color,PHONE.toolsFont) end,
+    wrap=function(text,width) return wrapText(text,width,PHONE.toolsFont) end,
+    entries=function() return menuOptions end,
+    setEntries=function(entries) menuOptions=entries;selectedGame=math.max(1,math.min(selectedGame,#entries));PHONE.desktopScroll(0,true) end,
+    selection=function() return selectedGame end,select=function(index) selectedGame=index end,
+    desktopTop=function() return PHONE.desktopTop end,
+    scrollDesktop=function(delta) PHONE.desktopScroll(delta,false) end,
+    tab=function() return gameTab end,room=function() return room end,
+    icon=function(entry,x,y) PHONE.desktopIcon(entry,x,y,false) end,
+    backgroundApps=function()
+        local apps={}
+        if room~="" then apps[#apps+1]="chatrooms" end
+        if PHONE.extras.sound then apps[#apps+1]="music" end
+        if gameWatchTab and (currentGame or (gameEntryUntil and timer.curtime()<gameEntryUntil)) then apps[#apps+1]=gameWatchTab end
+        return apps
+    end,
+    running=function() return isOwner and poweredOn and timer.curtime()>=startupUntil end,
+    open=function(tab) if tab==false or tab=="chatrooms" then tab=nil end;changeGameTab(tab) end,
+    rebuild=function() PHONE.appHost.rebuild() end,
+    unloadApp=function(id)
+        for ticket,request in pairs(PHONE.appHost.pending) do if request.instance.id==id then PHONE.appHost.pending[ticket]=nil end end
+        for ticket,request in pairs(PHONE.appHost.autoPending) do if request.instance.id==id then PHONE.appHost.autoPending[ticket]=nil end end
+        for key in pairs(PHONE.appHost.autoCache) do if key:sub(1,#id+1)==id.."/" then PHONE.appHost.autoCache[key]=nil end end
+        MOS_SERVICES.remove(id)
+    end,
+    mouseHeld=function() return hasPermission("input") and input.isMouseDown(MOUSE.LEFT) end,
+    pointer=function()
+        if not hasPermission("input") then return nil,nil,false end
+        local held=input.isMouseDown(MOUSE.LEFT)
+        if PHONE.open and hasPermission("input.enablecursor") then
+            local mx,my=input.getCursorPos();local x,y,scale=PHONE.geometry()
+            return (mx-x-14)/scale,(my-y-46)/scale,held
+        elseif PHONE.screenMouseActive and PHONE.screenMouseActive() then
+            local user,screen=player(),PHONE.mouseScreen
+            if user:getEyeTrace().Entity==screen then local x,y=render.cursorPos(user,screen);return x,y,held end
+        end
+        return nil,nil,held
+    end,
+    profile=function() return {theme=settings.theme,name=computerName} end,
+    validateProfile=function(profile)
+        return type(profile)=="table" and type(profile.theme)=="number" and themes[profile.theme]~=nil
+            and type(profile.name)=="string" and #profile.name>=1 and #profile.name<=24 and profile.name:match("^[A-Za-z0-9_-]+$")~=nil
+    end,
+    applyProfile=function(profile)
+        settings.theme,computerName,settings.name=profile.theme,profile.name,profile.name
+        applyTheme();PHONE.wallpaper.restored=false;PHONE.wallpaper.restore()
+    end,
+    activateWindow=function(tab)
+        if tab==false then tab=nil end
+        changeGameTab(tab);gameTab="windows"
+        if PHONE.tools.webVisible() then startWebsitePolling() end
+    end,
+    renderWindow=function(tab)
+        if tab==false then tab=nil end
+        local previous,active=gameTab,PHONE.appHost.active
+        gameTab=tab
+        if type(tab)=="string" and tab:sub(1,4)=="mos:" then PHONE.appHost.active=PHONE.appHost.installed[tab:sub(5)] end
+        PHONE.tools.inWindowRender=true
+        local ok,err=pcall(PHONE.drawComputerScreen)
+        PHONE.tools.inWindowRender=false
+        gameTab,PHONE.appHost.active=previous,active
+        if not ok then error(err) end
+    end,
+    clickWindow=function(win,x,y,right)
+        local previous=gameTab;gameTab=win.tab or nil
+        local ok,err=pcall(PHONE.computerClickAt,x,y,right)
+        if gameTab=="menu" then win.closeRequested=true elseif gameTab~=win.tab and gameTab~="windows" then win.tab=gameTab or false end
+        gameTab=previous;if not ok then error(err) end
+    end,
+    stopWebsite=function() timer.remove("room_website_refresh");timer.remove("room_website_screen_refresh") end,
+    keyWindow=function(win,key) if PHONE.tools.dispatchKey then PHONE.tools.dispatchKey(win,key) end end
+})
+PHONE.tools.capture(menuOptions)
+
+local function toggleLastApp()
+    if joinUntil then return end
+    if gameTab == "menu" then
+        if room == "" and (MULTIPLAYER_TABS[lastApp] or lastApp == "payments" or lastApp == "contracts") then lastApp = false end
+        if lastApp ~= false then changeGameTab(lastApp) end
+        return
+    end
+    joining, versionWarning, password = nil, nil, ""
+    showPrivate, showChannels = false, false
+    changeGameTab("menu")
+end
+
+local function newMinefield()
+    return {
+        cursor = 1, mines = {}, open = {}, flags = {}, opened = 0, flagCount = 0,
+        count = MINE_DIFFICULTIES[mineDifficulty].count, noGuess = mineNoGuess
+    }
+end
+
+local mineNeighbors = {}
+local function neighbors(cell)
+    if mineNeighbors[cell] then return mineNeighbors[cell] end
+    local x = (cell - 1) % MINE_SIDE
+    local y = math.floor((cell - 1) / MINE_SIDE)
+    local cells = {}
+    for row = math.max(0, y - 1), math.min(MINE_SIDE - 1, y + 1) do
+        for column = math.max(0, x - 1), math.min(MINE_SIDE - 1, x + 1) do
+            local nextCell = row * MINE_SIDE + column + 1
+            if nextCell ~= cell then cells[#cells + 1] = nextCell end
+        end
+    end
+    mineNeighbors[cell] = cells
+    return cells
+end
+
+local function generateMines(first, count)
+    local safe = {[first] = true}
+    for _, neighbor in ipairs(neighbors(first)) do safe[neighbor] = true end
+    local choices, mines = {}, {}
+    for i = 1, MINE_CELLS do
+        if not safe[i] then choices[#choices + 1] = i end
+    end
+    for i = 1, count do
+        local index = math.random(i, #choices)
+        choices[i], choices[index] = choices[index], choices[i]
+        mines[choices[i]] = true
+    end
+    return mines
+end
+
+local function revealMineArea(field, cell)
+    local queue, queued = {cell}, {[cell] = true}
+    local index = 1
+    while index <= #queue do
+        local current = queue[index]
+        local adjacent = neighbors(current)
+        local count = 0
+        for _, nextCell in ipairs(adjacent) do
+            if field.mines[nextCell] then count = count + 1 end
+        end
+        field.open[current] = count
+        field.opened = field.opened + 1
+        if count == 0 then
+            for _, nextCell in ipairs(adjacent) do
+                if not queued[nextCell] and not field.open[nextCell] and not field.flags[nextCell] then
+                    queued[nextCell] = true
+                    queue[#queue + 1] = nextCell
+                end
+            end
+        end
+        index = index + 1
+    end
+end
+
+local function mineConstraints(field)
+    local constraints = {}
+    for cell, count in pairs(field.open) do
+        local cells, set, remaining = {}, {}, count
+        for _, neighbor in ipairs(neighbors(cell)) do
+            if field.flags[neighbor] then remaining = remaining - 1
+            elseif not field.open[neighbor] then
+                cells[#cells + 1] = neighbor
+                set[neighbor] = true
+            end
+        end
+        if #cells > 0 then constraints[#constraints + 1] = {cells = cells, set = set, remaining = remaining} end
+    end
+    return constraints
+end
+
+local function applyMineDeduction(field, cells, remaining)
+    if remaining ~= 0 and remaining ~= #cells then return false end
+    local changed = false
+    for _, cell in ipairs(cells) do
+        if not field.open[cell] and not field.flags[cell] then
+            if remaining == 0 then
+                revealMineArea(field, cell)
+            else
+                field.flags[cell] = true
+            end
+            changed = true
+        end
+    end
+    return changed
+end
+
+local function solvesWithoutGuessing(mines, first, count, checkpoint)
+    local simulation = {mines = mines, open = {}, flags = {}, opened = 0}
+    revealMineArea(simulation, first)
+    while simulation.opened < MINE_CELLS - count do
+        if not checkpoint() then return false end
+        local constraints = mineConstraints(simulation)
+        local changed = false
+        for _, rule in ipairs(constraints) do
+            if applyMineDeduction(simulation, rule.cells, rule.remaining) then changed = true end
+        end
+        if not changed then
+            local comparisons = 0
+            for _, small in ipairs(constraints) do
+                for _, large in ipairs(constraints) do
+                    comparisons = comparisons + 1
+                    if comparisons % 48 == 0 and not checkpoint() then return false end
+                    if #small.cells < #large.cells then
+                        local subset = true
+                        for _, cell in ipairs(small.cells) do
+                            if not large.set[cell] then subset = false; break end
+                        end
+                        if subset then
+                            local difference = {}
+                            for _, cell in ipairs(large.cells) do
+                                if not small.set[cell] then difference[#difference + 1] = cell end
+                            end
+                            if applyMineDeduction(simulation, difference, large.remaining - small.remaining) then
+                                changed = true
+                                break
+                            end
+                        end
+                    end
+                end
+                if changed then break end
+            end
+        end
+        if not changed then return false end
+    end
+    return true
+end
+
+local function playMineCell(field, cell)
+    if field.mines[cell] then
+        playChatSound("explosion")
+        field.result = "Mine hit. Press R to try again."
+        return
+    end
+    revealMineArea(field, cell)
+    if field.opened == MINE_CELLS - field.count then
+        field.result = "You cleared the minefield! Press R to play again."
+    end
+end
+
+local function revealMineCell()
+    local field = minefield
+    local cell = field.cursor
+    if field.result or field.flags[cell] or field.open[cell] or field.generating then return end
+    if field.started then
+        playMineCell(field, cell)
+    elseif not field.noGuess then
+        field.mines, field.started = generateMines(cell, field.count), true
+        playMineCell(field, cell)
+    else
+        if mineSearch then mineSearch() end
+        field.generating, field.searchFailed = true, false
+        mineSearch = coroutine.wrap(function()
+            local function checkpoint()
+                coroutine.yield(true)
+                return minefield == field
+            end
+            for _ = 1, 120 do
+                if minefield ~= field then return end
+                local candidate = generateMines(cell, field.count)
+                if solvesWithoutGuessing(candidate, cell, field.count, checkpoint) then
+                    field.mines, field.started, field.generating = candidate, true, false
+                    playMineCell(field, cell)
+                    return
+                end
+                if not checkpoint() then return end
+            end
+            field.generating, field.searchFailed = false, true
+        end)
+    end
+end
+
+PHONE.appHost.home=function() changeGameTab("menu") end
+
+local function enterSelectedGame()
+    local entry = menuOptions[selectedGame]
+    if not entry then return end
+    if entry.needsRoom and room == "" then PHONE.appHost.notice="Join a room to use this app."; return end
+    PHONE.appHost.startOpen=false
+    local tab = entry.tab
+    if tab == "chatrooms" then changeGameTab(nil)
+    else changeGameTab(tab) end
+end
+
+local function handleBattleship(key, enter)
+    if key == 17 and battleshipCursor > 10 then battleshipCursor = battleshipCursor - 10
+    elseif key == 18 and battleshipCursor <= 90 then battleshipCursor = battleshipCursor + 10
+    elseif key == 19 and (battleshipCursor - 1) % 10 > 0 then battleshipCursor = battleshipCursor - 1
+    elseif key == 20 and battleshipCursor % 10 > 0 then battleshipCursor = battleshipCursor + 1
+    elseif currentGame.ready == false then
+        if key == 82 or key == 114 then battleshipVertical = not battleshipVertical
+        elseif key == 85 or key == 117 then sendGameAction(4, 301)
+        elseif enter and currentGame.nextShip > 0 then
+            sendGameAction(4, battleshipCursor + (battleshipVertical and 200 or 100))
+        end
+    elseif enter and currentGame.guest ~= "" and currentGame.winner == ""
+        and currentGame.turn == currentGame.mark then sendGameAction(4, battleshipCursor) end
+end
+
+local function handleTrail(key, enter, character)
+    if not currentGame.trail then
+        if currentGame.isHost and character and character:lower() == "s" then sendGameAction(4, 10) end
+        return
+    end
+    if currentGame.trail.result then
+        if character and character:lower() == "r" then sendGameAction(6) end
+        return
+    end
+    trailChoice = math.min(trailChoice, #currentGame.choices)
+    if key == 17 then trailChoice = math.max(1, trailChoice - 1)
+    elseif key == 18 then trailChoice = math.min(#currentGame.choices, trailChoice + 1)
+    elseif enter and currentGame.canMove then sendGameAction(4, trailChoice) end
+end
+
+local function orientChessSquare(square, mark)
+    return mark == "O" and 65 - square or square
+end
+
+local function moveChessCursor(key)
+    local tile = orientChessSquare(chessCursor, currentGame.mark)
+    if key == 17 and tile > 8 then tile = tile - 8
+    elseif key == 18 and tile <= 56 then tile = tile + 8
+    elseif key == 19 and (tile - 1) % 8 > 0 then tile = tile - 1
+    elseif key == 20 and tile % 8 > 0 then tile = tile + 1 end
+    chessCursor = orientChessSquare(tile, currentGame.mark)
+end
+
+local function submitChessMove(promotion)
+    if sendGameAction(4, chessFrom * 256 + (chessCursor - 1) * 4 + promotion) then
+        chessFrom, chessPromotion = nil, false
+        chessHints = {}
+    end
+end
+
+local function handleChess(key, enter, character)
+    if chessPromotion then
+        local promotion = character and ("qrbn"):find(character:lower(), 1, true)
+        if promotion then submitChessMove(promotion - 1)
+        elseif key == 8 or key == 127 then chessFrom, chessPromotion, chessHints = nil, false, {} end
+        return
+    end
+    local moves = currentGame.moves or {}
+    if key == 151 then
+        chessMoveScroll = math.min(chessMoveScroll + 8, math.max(0, #moves - CHESS_MOVE_ROWS))
+    elseif key == 152 then
+        chessMoveScroll = math.max(0, chessMoveScroll - 8)
+    end
+    moveChessCursor(key)
+    if not enter or currentGame.guest == "" or currentGame.turn ~= currentGame.mark
+        or currentGame.winner ~= "" then return end
+    local piece = currentGame.board:sub(chessCursor, chessCursor)
+    local own = piece ~= "." and (piece == piece:upper()) == (currentGame.mark == "X")
+    if own then
+        chessFrom = chessFrom ~= chessCursor and chessCursor or nil
+        chessHints = {}
+        if chessFrom then sendGameAction(7, chessFrom) end
+    elseif chessFrom then
+        local moving = currentGame.board:sub(chessFrom, chessFrom):lower()
+        if moving == "p" and (chessCursor <= 8 or chessCursor > 56) then chessPromotion = true
+        else submitChessMove(0) end
+    end
+end
+
+local function handleMines(key, enter)
+    local field = minefield
+    if not field then
+        if key == 17 then mineDifficulty = math.max(1, mineDifficulty - 1)
+        elseif key == 18 then mineDifficulty = math.min(#MINE_DIFFICULTIES, mineDifficulty + 1)
+        elseif key == 32 then mineNoGuess = not mineNoGuess
+        elseif enter then minefield = newMinefield() end
+        return
+    end
+    local cell = field.cursor
+    if key == 68 or key == 100 then
+        minefield = nil
+    elseif key == 82 or key == 114 then
+        minefield = newMinefield()
+    elseif field.generating then
+        return
+    elseif key == 17 and cell > MINE_SIDE then
+        field.cursor = cell - MINE_SIDE
+    elseif key == 18 and cell <= MINE_SIDE * (MINE_SIDE - 1) then
+        field.cursor = cell + MINE_SIDE
+    elseif key == 19 and (cell - 1) % MINE_SIDE > 0 then
+        field.cursor = cell - 1
+    elseif key == 20 and cell % MINE_SIDE > 0 then
+        field.cursor = cell + 1
+    elseif enter then
+        revealMineCell()
+    elseif (key == 70 or key == 102) and not field.result and not field.open[cell] then
+        if field.flags[cell] then
+            field.flags[cell] = nil
+            field.flagCount = field.flagCount - 1
+        elseif field.flagCount < field.count then
+            field.flags[cell] = true
+            field.flagCount = field.flagCount + 1
+        end
+    end
+end
+
+if isOwner then
+    local nextWebsiteRefresh, lastWebsiteRequest = 0, nil
+    local function refreshWebsite()
+        if gameTab ~= "website" and not PHONE.tools.webVisible() then return end
+        local page = websitePages[selectedWebsite]
+        local id = page and page.id or 0
+        local route = page and page.route or "home"
+        local requestKey = id .. ":" .. route
+        local now = timer.curtime()
+        if (requestKey == lastWebsiteRequest and now < nextWebsiteRefresh) or net.getBytesLeft() < 32 then return end
+        lastWebsiteRequest, nextWebsiteRefresh = requestKey, now + 2
+        net.start("room_website_request")
+        net.writeUInt(id, 16)
+        net.writeString(route)
+        net.send()
+    end
+
+    local nextWebsiteRelay = 0
+    local function refreshWebsiteFrame()
+        local page = websitePages[selectedWebsite]
+        if (gameTab ~= "website" and not PHONE.tools.webVisible()) or not page or not page.title or page.demo or page.donation then
+            websiteFrame, websiteFrameSite = nil, nil
+            return
+        end
+        local processor = entity(page.id)
+        if processor and processor:isValid() and processor:getClass() == "starfall_processor" then
+            local ok, results = pcall(hook.runRemote, processor, "starfall_website_screen_v1", MAXWELLNET.capabilities, page.route or "home")
+            local frame = ok and type(results) == "table" and type(results[1]) == "table" and results[1][1]
+            if MAXWELLNET.validFrame(frame) then
+                page.frameAt = timer.curtime()
+                websiteFrame, websiteFrameSite = frame, page.id
+                return
+            end
+        end
+        local now = timer.curtime()
+        if now < nextWebsiteRelay or net.getBytesLeft() < 32 then return end
+        nextWebsiteRelay = now + 0.25
+        net.start("room_website_frame_request")
+        net.writeUInt(page.id, 16)
+        net.send()
+    end
+
+    startWebsitePolling = function()
+        nextWebsiteRefresh, lastWebsiteRequest, nextWebsiteRelay = 0, nil, 0
+        timer.create("room_website_refresh", 0.5, 0, refreshWebsite)
+        timer.create("room_website_screen_refresh", 0.05, 0, refreshWebsiteFrame)
+        refreshWebsite()
+    end
+
+    net.receive("room_website_sound", function()
+        local id, cue = net.readUInt(16), net.readUInt(3)
+        local page = websitePages[selectedWebsite]
+        if not poweredOn or (gameTab ~= "website" and not PHONE.tools.webVisible()) or not page or page.id ~= id then return end
+        local sounds = {"buttons/button15.wav", "buttons/button9.wav", "buttons/button10.wav",
+            "ambient/water/water_splash1.wav", "buttons/button17.wav"}
+        if not sounds[cue] then return end
+        pcall(function()
+            local position = eyePos()
+            local source = websiteControls.soundScreen
+            if not PHONE.open then
+                if not source or not source:isValid() then
+                    for _, component in ipairs(chip():getLinkedComponents()) do
+                        if component:getClass() == "starfall_screen" then source = component; break end
+                    end
+                end
+                if source and source:isValid() then position = source:getPos() end
+            end
+            if sound and sound.emitSound then sound.emitSound(sounds[cue], position, 65, 100, 0.45) end
+        end)
+    end)
+
+    net.receive("room_website_frame", function()
+        local id, route = net.readUInt(16), net.readString()
+        local page = websitePages[selectedWebsite]
+        if not poweredOn or (gameTab ~= "website" and not PHONE.tools.webVisible()) or not page or page.id ~= id or (page.route or "home") ~= route then return end
+        local frame = {}
+        local count = net.readUInt(9)
+        for i = 1, count do
+            local command = {net.readBool() and "text" or "rect"}
+            for j = 2, 5 do command[j] = net.readUInt(10) end
+            for j = 6, 8 do command[j] = net.readUInt(8) end
+            if command[1] == "text" then command[9] = net.readString() end
+            frame[i] = command
+        end
+        if MAXWELLNET.validFrame(frame) then
+            page.frameAt = timer.curtime()
+            websiteFrame, websiteFrameSite = frame, id
+        end
+    end)
+
+    net.receive("room_website_donate_result", function()
+        local id, message = net.readUInt(16), net.readString()
+        local page = websitePages[selectedWebsite]
+        if (gameTab == "website" or PHONE.tools.webVisible()) and page and page.id == id then websiteControls.message = message end
+    end)
+
+    net.receive("room_website_error",function()
+        local message=net.readString()
+        if gameTab=="website" then websiteControls.message=message;websiteControls.discoveryError=true end
+    end)
+
+    net.receive("room_website_pages", function()
+        if not poweredOn or (gameTab ~= "website" and not PHONE.tools.webVisible()) then return end
+        local previous = websitePages[selectedWebsite]
+        local count = net.readUInt(6)
+        local pages, byId, selection = {}, {}, 1
+        for i = 1, count do
+            local page = {id = net.readUInt(16), name = net.readString()}
+            if previous and page.id == previous.id then
+                selection = i
+                previous.name = page.name
+                page = previous
+            end
+            pages[i], byId[page.id] = page, page
+        end
+        if net.readBool() then
+            local id = net.readUInt(16)
+            local original = byId[id]
+            local page = {scroll = original and original.scroll or 0}
+            page.title = net.readString()
+            page.route = net.readString()
+            local mode = net.readUInt(2)
+            page.demo, page.donation = mode == 1, mode == 2
+            page.face, page.size, page.weight = net.readString(), net.readUInt(7), net.readUInt(10)
+            page.height = net.readUInt(10)
+            page.scroll = math.min(page.scroll or 0, page.height - 512)
+            page.buttons = {}
+            local count = net.readUInt(7)
+            for i = 1, count do
+                local button = {}
+                for j = 1, 4 do button[j] = net.readUInt(10) end
+                button[5], button[6] = net.readString(), net.readString()
+                page.buttons[i] = button
+            end
+            page.amounts, page.lines = {}, {}
+            if page.demo then page.startedAt = timer.curtime() - net.readUInt(32) / 10 end
+            if page.donation then
+                for i = 1, 3 do page.amounts[i] = net.readUInt(31) end
+            end
+            local lineCount = net.readUInt(3)
+            for i = 1, lineCount do page.lines[i] = net.readString() end
+            page.extensions = net.readTable()
+            if original and (original.route or "home") == page.route then
+                for key, value in pairs(page) do original[key] = value end
+                original.loadedAt = original.loadedAt or timer.curtime()
+            end
+        end
+        for _, page in ipairs(pages) do page.loadedAt = page.loadedAt or timer.curtime() end
+        websitePages, selectedWebsite, websiteLoaded = pages, selection, true
+        if websiteControls.discoveryError or websiteControls.message=="Discovery timed out. Use Retry." then
+            websiteControls.message=""
+        end
+        websiteControls.discoveryError=false
+    end)
+
+    net.receive("room_channel_list", function()
+        local names = net.readString()
+        channelWaiting, channelNames, channelIds = nil, {}, {}
+        if not showChannels then return end
+        for entry in names:gmatch("[^\n]+") do
+            local colon = entry:find(":", 1, true)
+            local id = colon and tonumber(entry:sub(1, colon - 1))
+            local name = id and entry:sub(colon + 1) or entry
+            channelNames[#channelNames + 1] = name
+            channelIds[#channelNames] = id or #channelNames
+            if name == channelName then selectedChannel = #channelNames end
+        end
+        selectedChannel = math.max(1, math.min(#channelNames, selectedChannel))
+        channelStatus = #channelNames == 0 and "This server did not provide a channel list." or ""
+    end)
+
+    net.receive("room_channel_result", function()
+        local result = net.readString()
+        channelWaiting = nil
+        if result == "ok" then
+            if channelNames[selectedChannel] == channelName then showChannels = false
+            else
+                channelWaiting = timer.curtime() + 5
+                channelStatus = "Switching channels..."
+            end
+        else channelStatus = result end
+    end)
+
+    net.receive("room_private_state", function()
+        local snapshot = net.readTable()
+        if room == "" then return end
+        local messages = snapshot.messages or {}
+        local old = PHONE.previousMessages
+        if old and not showPrivate then
+            local overlap = math.min(#old, #messages)
+            while overlap > 0 do
+                local same = true
+                for i = 1, overlap do
+                    if old[#old - overlap + i] ~= messages[i] then same = false; break end
+                end
+                if same then break end
+                overlap = overlap - 1
+            end
+            for i = overlap + 1, #messages do
+                if messages[i]:sub(1, 5) == "From " then
+                    PHONE.tools.notify("Private message",messages[i])
+                    PHONE.unread = math.min(PHONE.unread + 1, 99)
+                    PHONE.alertUntil = timer.curtime() + 6
+                end
+            end
+            if PHONE.alertUntil > timer.curtime() and not (PHONE.previousAlert == PHONE.alertUntil) and poweredOn then
+                playChatSound("mention")
+            end
+            PHONE.previousAlert = PHONE.alertUntil
+        end
+        PHONE.previousMessages = messages
+        if not showPrivate then return end
+        PHONE.unread = 0
+        local previous = privateRecipients[privateSelection]
+        privateRecipients, privateSelection, privateRows = snapshot.recipients or {}, 0, {}
+        for i, entry in ipairs(privateRecipients) do
+            if previous and entry.id == previous.id then privateSelection = i end
+        end
+        for _, message in ipairs(snapshot.messages or {}) do
+            for _, line in ipairs(wrapText(message, 460, emojiFont)) do privateRows[#privateRows + 1] = line end
+        end
+        privateScroll = math.min(privateScroll, math.max(0, #privateRows - 6))
+        if snapshot.notice then privateStatus = snapshot.notice
+        elseif privateStatus == "No private inbox reply. Retrying..." then privateStatus = "" end
+    end)
+
+    net.receive("room_private_result", function()
+        local result = net.readString()
+        if not privateWaiting then return end
+        privateWaiting = nil
+        if result == "ok" then privateDraft, privateScroll = "", 0 end
+        privateStatus = result == "ok" and "Private message sent." or result
+    end)
+
+    net.receive("room_payment_state", function()
+        local result = net.readTable()
+        if not showPayments then return end
+        if result.recipients then
+            local selected = paymentRecipients[paymentSelection]
+            paymentRecipients, paymentSelection = result.recipients, 1
+            for i, entry in ipairs(paymentRecipients) do
+                if selected and entry.id == selected.id then paymentSelection = i end
+            end
+        end
+        if result.finished then paymentReview = nil end
+        if result.quote then paymentReview = result.quote end
+        paymentWaiting = nil
+        paymentStatus = result.notice or ""
+        if result.finished or result.notice then PHONE.tools.notify("Payment",paymentStatus) end
+    end)
+
+    function PHONE.computerClickAt(x, y, right)
+        if x and y and PHONE.tools.taskbarClick(x,y,right) then return end
+        if x and y and PHONE.tools.handles(gameTab) then
+            if x>=369 and y>=8 and y<39 then changeGameTab("menu") else PHONE.tools.click(gameTab,x,y,right) end
+            return
+        end
+        if gameTab=="menu" and x and y and themeConfigured and computerName~="" then
+            PHONE.desktopClick(x,y,right)
+            return
+        end
+        if type(gameTab)=="string" and gameTab:sub(1,4)=="mos:" and x and y then
+            if x>=369 and y>=8 and y<39 then changeGameTab("menu")
+            else PHONE.appHost.click(x,y,right) end
+            return
+        end
+        if gameTab == "maker" and x and y then PHONE.maker.click(x,y); return end
+        if gameTab == "files" and x and y then PHONE.files.click(x,y); return end
+        if gameTab=="contracts" and x and y then
+            if y>=120 and y<153 then PHONE.contracts.key(x<256 and 19 or 20,false)
+            elseif y>=155 and y<185 then PHONE.contracts.key(112,false)
+            elseif y>=230 and y<410 then
+                PHONE.contracts.selected=math.max(1,PHONE.contracts.selected-4)+math.floor((y-230)/36)
+            elseif y>=420 and y<450 then PHONE.contracts.key(13,true)
+            elseif y>=451 then PHONE.contracts.key(114,false) end
+            return
+        end
+        if not poweredOn or timer.curtime() < startupUntil or not x or not y or x < 16 or x >= 496 then return end
+        if themeConfigured then
+            if room ~= "" and not gameTab and not showPayments and not showPrivate
+                and x >= 265 and x < 365 and y >= 8 and y < 39 then
+                toggleChannels()
+                return
+            end
+            if computerName ~= "" and not joining and not versionWarning and not showPrivate and not showChannels then
+                if gameTab == "menu" and x >= 236 and x < 365 and y >= 8 and y < 39 then
+                    changeGameTab(nil)
+                    return
+                elseif x >= 369 and y >= 8 and y < 39 then
+                    playChatSound("game")
+                    toggleLastApp()
+                    return
+                elseif gameTab == "calculator" then calculatorClick(x, y); return
+                elseif gameTab == "settings" then
+                    if y >= 72 and y < 98 then
+                        settings.selectPage(x<176 and "color" or (x<336 and "name" or "wallpaper"))
+                    elseif settings.page == "color" then
+                        themes.selectAt(y, x)
+                    elseif settings.page == "wallpaper" then
+                        PHONE.wallpaper.click(x,y)
+                    elseif y >= 226 and y < 268 then
+                        settings.saveName()
+                    end
+                    return
+                elseif gameTab == "paint" then PHONE.paint.click(x, y); return
+                elseif PHONE.extras[gameTab] and (gameTab == "credits" or gameTab == "music") then
+                    PHONE.extras.click(gameTab, x, y); return
+                elseif gameTab == "changelog" then
+                    if y >= 414 and y < 454 then
+                        if x < 136 then changelogPage = math.min(#CHANGELOG, changelogPage + 1)
+                        elseif x >= 376 then changelogPage = math.max(1, changelogPage - 1) end
+                    end
+                    return
+                elseif gameTab == "website" then
+                    if websiteControls.clickChrome(x,y) then return end
+                    if y >= 84 and y < 118 then
+                        if x >= 16 and x < 58 then stepWebsite(-1)
+                        elseif x >= 454 and x < 496 then stepWebsite(1) end
+                    elseif x >= 426 and y >= 132 and y < 202 then
+                        websiteControls.scroll(y < 167 and -96 or 96)
+                    else
+                        local px, py = (x - 96) / 0.625, (y - 132) / 0.625
+                        websiteControls.activateButton(px, py)
+                        local slot = math.floor((py - 154) / 74)
+                        if px >= 48 and px < 464 and slot >= 0 and slot < 3 and (py - 154) % 74 < 56 then
+                            requestWebsiteDonation(slot + 1)
+                        end
+                    end
+                    return
+                elseif gameTab == "hud" then
+                    if y >= 134 and y < 193 then showChatHUD = not showChatHUD end
+                    if y >= 426 and y < 470 then changeGameTab("menu") end
+                    return
+                elseif gameTab == "menu" then
+                    PHONE.desktopClick(x,y,right)
+                    return
+                elseif gameTab then return end
+            end
+            return
+        end
+        themes.selectAt(y, x)
+    end
+
+    function PHONE.screenClick(x, y, right)
+        if not x or not y or x < 0 or x >= 512 or y < 0 or y >= 512
+            or not poweredOn or timer.curtime() < startupUntil then return end
+        PHONE.computerClickAt(x, y, right)
+    end
+
+    hook.add("StarfallUsed", "chatroom_theme", function(user, screen)
+        if user ~= player() or not screen or not screen:isValid()
+            or screen:getClass() ~= "starfall_screen" then return end
+        local x, y = render.cursorPos(user, screen)
+        if not x or not y or not poweredOn or timer.curtime() < startupUntil then return end
+        websiteControls.soundScreen = screen
+        PHONE.mouseScreen = screen
+        if not PHONE.controlsLocked and not keyboardActive and not PHONE.open then
+            PHONE.setControlsLocked(true, true)
+        end
+        PHONE.screenClick(x, y)
+    end)
+
+    function PHONE.screenMouseActive()
+        return not PHONE.open and poweredOn and timer.curtime() >= startupUntil
+            and (PHONE.controlsLocked or keyboardActive) and hasPermission("input")
+            and PHONE.mouseScreen and PHONE.mouseScreen:isValid()
+    end
+
+    hook.add("inputpressed", "chatroom_screen_mouse", function(button)
+        if button ~= MOUSE.LEFT and button ~= MOUSE.RIGHT then return end
+        if not PHONE.screenMouseActive() then return end
+        local user, screen = player(), PHONE.mouseScreen
+        if user:getEyeTrace().Entity ~= screen then return end
+        local x,y=render.cursorPos(user,screen)
+        PHONE.screenClick(x,y,button==MOUSE.RIGHT)
+    end)
+
+    hook.add("think","maxwellos_paint_drag",function()
+        local paint=PHONE.paint
+        if not isOwner or gameTab~="paint" or not poweredOn or timer.curtime()<startupUntil
+            or not hasPermission("input") then paint.drag(nil,nil,false);return end
+        local held=input.isMouseDown(MOUSE.LEFT)
+        if not held then paint.drag(nil,nil,false);return end
+        local x,y
+        if PHONE.open and hasPermission("input.enablecursor") then
+            local mx,my=input.getCursorPos()
+            local px,py,scale,face=PHONE.geometry()
+            x,y=(mx-px-14)/scale,(my-py-46)/scale
+            if x<0 or x>=512 or y<0 or y>=512 then x,y=nil,nil end
+        elseif PHONE.screenMouseActive() then
+            local user,screen=player(),PHONE.mouseScreen
+            if user:getEyeTrace().Entity==screen then x,y=render.cursorPos(user,screen) end
+        end
+        paint.drag(x,y,held and x~=nil)
+    end)
+
+    -- Continuous website coordinates use the same viewport as click controls.
+    local nextPointer, pointerWasHeld = 0, false
+    hook.add("think", "room_website_pointer", function()
+        if not isOwner or not poweredOn or gameTab ~= "website" then return end
+        if timer.curtime() < nextPointer then return end
+        local page = websitePages[selectedWebsite]
+        if not page or not page.title or page.demo or page.donation or websiteControls.showBookmarks
+            or websiteControls.focus then return end
+        local user = player()
+        local screen = PHONE.mouseScreen
+        if not screen or not screen:isValid() or user:getEyeTrace().Entity ~= screen then return end
+        local x, y = render.cursorPos(user, screen)
+        if not x or not y then return end
+        local px, py = (x - 96) / 0.625, (y - 132) / 0.625
+        local held = user:keyDown(IN_KEY.USE) or user:keyDown(IN_KEY.ATTACK)
+        local right = user:keyDown(IN_KEY.ATTACK2)
+        if hasPermission("input") then
+            held = held or input.isKeyDown(KEY.E) or input.isMouseDown(MOUSE.LEFT)
+            right = right or input.isMouseDown(MOUSE.RIGHT)
+        end
+        if px < 0 or px >= 512 or py < 0 or py >= 512 then held, right = false, false end
+        if not held and not right and not pointerWasHeld then return end
+        if net.getBytesLeft() < 48 then return end
+        pointerWasHeld = held or right
+        nextPointer = timer.curtime() + 0.1
+        net.start("room_website_pointer")
+        net.writeUInt(page.id, 16)
+        net.writeUInt(math.max(0, math.min(511, math.floor(px))), 10)
+        net.writeUInt(math.max(0, math.min(1023, math.floor(py + (page.scroll or 0)))), 10)
+        net.writeBool(held)
+        net.writeBool(right)
+        net.send()
+    end)
+
+    net.receive("room_games_state", function()
+        local snapshot = net.readTable()
+        if snapshot.variant ~= gameWatchTab then return end
+        if snapshot.current or snapshot.notice ~= "" then gameEntryUntil = nil end
+        if snapshot.notice ~= "" then PHONE.tools.notify("Game: "..tostring(snapshot.variant),snapshot.notice);gameStatus = snapshot.notice
+        elseif snapshot.current or snapshot.clearNotice then gameStatus = "" end
+        if not snapshot.changed then return end
+        local incoming = snapshot.current
+        if poweredOn and gameTab == gameWatchTab and currentGame and incoming and currentGame.id == incoming.id then
+            if gameTab == "chess" and incoming.board ~= currentGame.board and (incoming.ply or 0) > (currentGame.ply or 0) then
+                playChatSound("chess")
+            elseif gameTab == "tic" and incoming.board ~= currentGame.board and incoming.board ~= "........." then
+                playChatSound("tic")
+            elseif gameTab == "battleship" and incoming.lastShot ~= ""
+                and (incoming.target ~= currentGame.target or incoming.fleet ~= currentGame.fleet) then
+                local hit = incoming.lastShotHit
+                if hit == nil then hit = incoming.lastShot:find(" hit ", 1, true) ~= nil end
+                playChatSound(hit and "explosion" or "splash")
+            end
+        end
+        local selection = matches[selectedMatch]
+        if currentGame and not snapshot.current and snapshot.notice == "" then gameStatus = "Match closed." end
+        if gameWatchTab == "chess" then
+            if not currentGame or not incoming or incoming.id ~= currentGame.id
+                or (incoming.ply or 0) < (currentGame.ply or 0) then
+                chessMoveScroll = 0
+                chessCursor = incoming and incoming.mark == "O" and 5 or 61
+            end
+            if not currentGame or not incoming or incoming.id ~= currentGame.id or incoming.board ~= currentGame.board then
+                chessFrom, chessPromotion, chessHints = nil, false, {}
+            end
+        end
+        matches, currentGame = snapshot.matches, snapshot.current
+        selectedMatch = 1
+        for i, match in ipairs(matches) do
+            if selection and selection.id == match.id then selectedMatch = i end
+        end
+    end)
+
+    net.receive("room_chess_hints", function()
+        local result = net.readTable()
+        if gameTab ~= "chess" or not currentGame or result.id ~= currentGame.id
+            or result.board ~= currentGame.board or result.from ~= chessFrom then return end
+        chessHints = {}
+        for _, square in ipairs(result.hints) do chessHints[square] = true end
+    end)
+
+    net.receive("room_directory", function()
+        directoryReceived = true
+        directoryDetail = net.readString()
+        local selectedId = directory[selected] and directory[selected].id
+        directory = {}
+        selected = 1
+        for i = 1, net.readUInt(8) do
+            local id, name = net.readUInt(16), net.readString()
+            local passwordRequired, version = net.readBool(), net.readString()
+            directory[i] = {id = id, name = name, passwordRequired = passwordRequired, version = version}
+            if id == selectedId then selected = i end
+        end
+        if versionWarning then
+            local entry = directory[selected]
+            if not entry or entry.id ~= versionWarning.id or entry.version ~= versionWarning.version then
+                versionWarning = nil
+            end
+        end
+    end)
+
+    net.receive("room_rename_result", function()
+        local result, name = net.readString(), net.readString()
+        settings.waiting = nil
+        if result == "ok" then
+            computerName, settings.name, settings.message = name, name, "Name saved."
+            settings.saveProfile()
+        else
+            settings.message = result
+        end
+    end)
+
+    net.receive("room_join_result", function()
+        local result = net.readString()
+        if not joinUntil then return end
+        joinUntil = nil
+        if result == "ok" then
+            joining, status = nil, ""
+        else
+            if not keyboardActive then joining = nil end
+            status = result
+        end
+    end)
+
+    net.receive("room_painting_result", function()
+        local message, pixels, channel = net.readString(), net.readString(), net.readString()
+        if room == "" or channel ~= channelName then return end
+        if pixels == "" then
+            if gameTab == "paint" then PHONE.paint.message = message else status = message end
+            return
+        end
+        local _, runs = PHONE.paint.decode(pixels)
+        if runs and not gameTab and not showChannels and not showPrivate then
+            PHONE.paint.preview = {author = message, runs = runs}
+        end
+    end)
+
+    net.receive("room_history", function()
+        local newRoom = net.readString()
+        roomVersion = net.readString()
+        if newRoom ~= "" then directoryReceived = true end
+        if newRoom ~= room then
+            PHONE.paint.preview = nil
+            scroll, draft, status, waitingUntil = 0, "", "", nil
+            joining, password, joinUntil, versionWarning = nil, "", nil, nil
+            lastSequence, activeAlert = nil, nil
+            showPayments, paymentReview, paymentWaiting = false, nil, nil
+            showPrivate, privateWaiting, privateDraft, privateStatus = false, nil, "", ""
+            showChannels, channelWaiting, channelNames, selectedChannel = false, nil, {}, 1
+            channelIds = {}
+            privateRecipients, privateRows, privateSelection, privateScroll = {}, {}, 0, 0
+            paymentRecipients, paymentSelection, paymentAmount, paymentStatus = {}, 1, "", ""
+            if MULTIPLAYER_TABS[gameTab] or gameTab == "payments" or gameTab == "contracts" then gameTab = nil end
+            matches, currentGame, selectedMatch, gameStatus = {}, nil, 1, ""
+            gameWatchTab, gameEntryUntil = nil, nil
+        end
+        if room ~= newRoom then
+            PHONE.previousMessages, PHONE.unread, PHONE.alertUntil = nil, 0, 0
+            PHONE.watchInbox = newRoom ~= ""
+        end
+        room = newRoom
+        rows = {}
+        local count = net.readUInt(5)
+        local alerts = {}
+        local mentions = {}
+        local notificationMessages={}
+        for i = 1, count do
+            local message = net.readString()
+            notificationMessages[i]=message
+            local isAlert = net.readBool()
+            local mentioned = not isAlert and messageMentions(message, computerName)
+            if isAlert then alerts[i] = message end
+            if mentioned then mentions[i] = message end
+            local prefix = message:sub(1, -66)
+            local thumbnail = message:sub(-64)
+            if #thumbnail == 64 and prefix:find(": [Painting] F7 opens latest", 1, true)
+                and message:sub(-65, -65) == "|" and not thumbnail:find("[^0-8A-Z]") then
+                rows[#rows + 1] = {text = prefix, face = emojiFont, thumbnail = thumbnail}
+            else
+                for _, line in ipairs(wrapText(message, 468, emojiFont)) do
+                    rows[#rows + 1] = {text = line, alert = isAlert, mention = mentioned, face = emojiFont}
+                end
+            end
+        end
+        local notice = net.readString()
+        if notice ~= "" then status = notice end
+        local newSequence = net.readUInt(32)
+        local newChannel = net.readString()
+        PHONE.typingNames = net.readString()
+        if newChannel ~= channelName then
+            PHONE.paint.preview = nil
+            channelName = newChannel
+            lastSequence, activeAlert, scroll, draft = nil, nil, 0, ""
+            showChannels, channelWaiting, status = false, nil, ""
+        end
+        if lastSequence and newSequence > lastSequence then
+            local firstNew = math.max(1, count - (newSequence - lastSequence) + 1)
+            for i=firstNew,count do
+                local message=notificationMessages[i]
+                if message:find(" lobby (#",1,true) then PHONE.tools.notify("Game invitation",message)
+                elseif not alerts[i] and not mentions[i] and (gameTab or (not PHONE.open and not PHONE.controlsLocked)) then
+                    PHONE.tools.notify("Chat: "..newChannel,message)
+                end
+            end
+            for i = count, firstNew, -1 do
+                if alerts[i] then
+                    PHONE.tools.notify("Room alert",alerts[i])
+                    activeAlert = wrapText(alerts[i]:sub(9), 340, smallFont)[1]
+                    alertUntil = timer.curtime() + 6
+                    break
+                end
+            end
+            for i = count, firstNew, -1 do
+                if mentions[i] then
+                    PHONE.tools.notify("Mention",mentions[i])
+                    activeAlert = "Mention from " .. mentions[i]:sub(1, mentions[i]:find(": ", 1, true) - 1)
+                    alertUntil = timer.curtime() + 6
+                    playChatSound("mention")
+                    break
+                end
+            end
+        end
+        lastSequence = newSequence
+        scroll = math.min(scroll, math.max(0, #rows - ROWS_VISIBLE))
+    end)
+
+    timer.create("chatroom_directory_request", 1, 0, function()
+        if directoryReceived then
+            timer.remove("chatroom_directory_request")
+            return
+        end
+        if net.getBytesLeft() < 40 then return end
+        net.start("room_directory_request")
+        net.send()
+    end)
+
+    net.receive("room_keyboard", function()
+        keyboardActive = net.readBool()
+        local powered = net.readBool()
+        if powered ~= poweredOn then
+            if not powered then PHONE.extras.stop() end
+            poweredOn = powered
+            if not powered then PHONE.setOpen(false) end
+            startupUntil = powered and timer.curtime() + themes.startupDuration or 0
+            PHONE.syncSoloGame()
+            if gameTab == "website" then
+                if poweredOn then startWebsitePolling()
+                else
+                    timer.remove("room_website_refresh")
+                    timer.remove("room_website_screen_refresh")
+                    websiteFrame, websiteFrameSite = nil, nil
+                end
+            elseif poweredOn and MULTIPLAYER_TABS[gameTab] then
+                sendGameAction(1, MULTIPLAYER_TABS[gameTab])
+            end
+        end
+        if keyboardActive then return end
+        versionWarning = nil
+        password = ""
+        if not joinUntil then joining = nil end
+    end)
+
+    net.receive("room_result", function()
+        if not waitingUntil then return end
+        waitingUntil = nil
+        local result = net.readString()
+        if result == "ok" then
+            draft, status, scroll = "", "", 0
+        else
+            status = result
+        end
+    end)
+
+    hook.add("think", "chatroom_focus", function()
+        if channelWaiting and timer.curtime() >= channelWaiting then
+            channelWaiting, channelStatus = nil, "No reply. Press R to refresh."
+        end
+        if privateWaiting and timer.curtime() >= privateWaiting then
+            privateWaiting, privateStatus = nil, "Delivery not confirmed."
+        end
+        if paymentWaiting and timer.curtime() >= paymentWaiting then
+            local confirming = paymentReview ~= nil
+            paymentWaiting, paymentReview = nil, nil
+            paymentStatus = confirming and "No response. Check for an in-game payment prompt."
+                or "Payment review timed out. Try again."
+        end
+        if PHONE.watchInbox and sendPrivateAction(1) then PHONE.watchInbox = false end
+        if settings.waiting and timer.curtime() >= settings.waiting then
+            settings.waiting, settings.message = nil, "No name change confirmation. Try again."
+        end
+        if waitingUntil and timer.curtime() >= waitingUntil then
+            waitingUntil = nil
+            status = "Delivery was not confirmed."
+        end
+        if joinUntil and timer.curtime() >= joinUntil then
+            joinUntil = nil
+            if not keyboardActive then joining = nil end
+            status = "Join request timed out."
+        end
+    end)
+    local function submitJoin(entry, value)
+        if net.getBytesLeft() < #value + #computerName + 32 then
+            status = "Connection busy. Try again shortly."
+            return
+        end
+        joinUntil = timer.curtime() + 5
+        status = entry.passwordRequired and "Checking password..." or "Joining..."
+        net.start("room_join")
+        net.writeUInt(entry.id, 16)
+        net.writeString(value)
+        net.writeString(computerName)
+        password = ""
+        net.send()
+    end
+
+    local function joinSelected(entry)
+        if entry.passwordRequired then
+            joining, password, status = entry, "", ""
+        else
+            submitJoin(entry, "")
+        end
+    end
+
+    local function handleGameKey(key, enter, character)
+        if PHONE.tools.handles(gameTab) then PHONE.tools.key(gameTab,key,enter,character);return end
+        if gameTab=="menu" and PHONE.tools.desktopKey(key,enter,character) then return end
+        if type(gameTab)=="string" and gameTab:sub(1,4)=="mos:" then
+            PHONE.appHost.key(key,enter,character)
+            return
+        end
+        if gameTab == "maker" then PHONE.maker.key(key,enter,character); return end
+        if gameTab == "files" then PHONE.files.key(key,enter,character); return end
+        if gameTab == "calculator" then calculatorKey(key, enter); return end
+        if gameTab == "settings" then
+            if key == 19 or key == 20 then
+                local pages={"color","name","wallpaper"}
+                local current=settings.page=="color" and 1 or (settings.page=="name" and 2 or 3)
+                settings.selectPage(pages[(current-1+(key==19 and -1 or 1))%3+1])
+            elseif settings.page == "wallpaper" then
+                PHONE.wallpaper.key(key,enter)
+            elseif settings.page == "color" then
+                if key == 17 then themes.move(-1)
+                elseif key == 18 then themes.move(1)
+                elseif key == 151 then themes.move(-9)
+                elseif key == 152 then themes.move(9)
+                elseif enter then applyTheme() end
+            elseif not settings.waiting then
+                if enter then settings.saveName()
+                elseif key == 8 or key == 127 then settings.name = settings.name:sub(1, -2)
+                elseif character and #settings.name < 24 and character:match("^[A-Za-z0-9_-]$") then
+                    settings.name = settings.name .. character
+                end
+            end
+            return
+        end
+        if gameTab == "paint" then PHONE.paint.key(key, enter); return end
+        if gameTab == "credits" or gameTab == "music" then PHONE.extras.key(gameTab, key, enter); return end
+        if gameTab == "changelog" then
+            if key == 19 or key == 151 then changelogPage = math.min(#CHANGELOG, changelogPage + 1)

@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_chatrooms",name="Chatrooms (Classic)",legacyTab="chatrooms",width=512,height=512,
+    open=function(api) api.legacy("open","chatrooms") end,
+    draw=function(api) api.legacy("draw","chatrooms") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","chatrooms",x,y,right) end,
+    key=function(api,key) api.legacy("key","chatrooms",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","chatrooms") end end,
+    close=function(api) api.legacy("close","chatrooms") end
+}

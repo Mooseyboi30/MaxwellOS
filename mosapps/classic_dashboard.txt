@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_dashboard",name="Wire Dashboard",legacyTab="dashboard",width=512,height=512,
+    open=function(api) api.legacy("open","dashboard") end,
+    draw=function(api) api.legacy("draw","dashboard") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","dashboard",x,y,right) end,
+    key=function(api,key) api.legacy("key","dashboard",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","dashboard") end end,
+    close=function(api) api.legacy("close","dashboard") end
+}

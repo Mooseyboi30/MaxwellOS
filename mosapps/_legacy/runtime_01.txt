@@ -1,0 +1,1157 @@
+--@author Maxwell the cat
+--@shared
+local CHIP_VERSION = "51.0"
+local MOS_LEGACY_PACKAGE = "classic-51.0-r1"
+
+local MOS_SERVICES=(function()
+-- Hosted companion modules share this processor's Starfall permissions and quota.
+local runtime={entries={},clock=timer.curtime()}
+local function identifier(value)
+    return type(value)=="string" and #value>0 and #value<=40 and value:match("^[A-Za-z0-9_-]+$")~=nil
+end
+local function cleanup(entry)
+    if entry and type(entry.module.close)=="function" then pcall(entry.module.close,entry.api) end
+end
+local function invoke(entry,method,...)
+    if entry.error then return false,entry.error end
+    local fn=entry.module[method]
+    if type(fn)~="function" then return true end
+    local ok,value=pcall(fn,entry.api,...)
+    if not ok then entry.error=tostring(value):sub(1,160);cleanup(entry) end
+    return ok,value
+end
+local function compile(appId,slot,source,state)
+    local entry={appId=appId,slot=slot,source=source}
+    local api={state=state or {},localState={}}
+    entry.api=api
+    api.position=function() return chip():getPos() end
+    api.publish=function()
+        assert(SERVER,"Only server companion modules publish state")
+        local encoded=json.encode(api.state)
+        assert(type(encoded)=="string" and #encoded<=4096,"Companion state exceeds 4096 bytes")
+        entry.encoded,entry.dirty=encoded,true
+    end
+    local environment={
+        SERVER=SERVER,CLIENT=not SERVER,
+        assert=assert,error=error,pcall=pcall,pairs=pairs,ipairs=ipairs,next=next,
+        type=type,tonumber=tonumber,tostring=tostring,select=select,unpack=unpack,
+        setmetatable=setmetatable,getmetatable=getmetatable,
+        math=math,string=string,table=table,json=json,
+        Color=Color,Vector=Vector,Angle=Angle,isValid=isValid,
+        chip=chip,owner=owner,player=player,eyePos=eyePos,
+        hologram=hologram,mesh=mesh,material=material,prop=prop,find=find,entity=entity,
+        hasPermission=hasPermission,timer={curtime=timer.curtime},print=print
+    }
+    environment._G=environment
+    local chunk,err=loadstring(source,"mosapps/"..appId.."/"..slot,environment)
+    if not chunk then return nil,tostring(err) end
+    local ok,module=pcall(chunk,api)
+    if not ok then return nil,tostring(module) end
+    if type(module)~="table" or not identifier(module.role) or type(module.name)~="string" then
+        return nil,"A companion module must return role and name."
+    end
+    entry.module,entry.role,entry.name=module,module.role,module.name:gsub("%c"," "):sub(1,48)
+    local initialized,value=invoke(entry,"init")
+    if not initialized then return nil,value end
+    if SERVER then
+        local published,message=pcall(api.publish)
+        if not published then cleanup(entry);return nil,tostring(message) end
+    end
+    return entry
+end
+
+if SERVER then
+    local nextInstall=0
+    local generations,removedApps={},{}
+    local function receipt(ticket,appId,slot,ok,role,message)
+        if net.getBytesLeft()<320 then return end
+        net.start("mos_auto_receipt")
+        net.writeUInt(ticket,32)
+        net.writeString(appId)
+        net.writeString(slot)
+        net.writeBool(ok)
+        net.writeString(role or "")
+        net.writeString((message or ""):sub(1,160))
+        net.send(owner())
+    end
+    net.receive("mos_auto_install",function(_,user)
+        if user~=owner() then return end
+        local ticket,appId,slot=net.readUInt(32),net.readString(),net.readString()
+        if not identifier(appId) or #slot>120 or timer.curtime()<nextInstall or not net.canReadStream() then
+            receipt(ticket,appId,slot,false,nil,"Companion installer is busy. Reopen the app to retry.")
+            return
+        end
+        nextInstall=timer.curtime()+0.2
+        local generation=generations[appId] or 0
+        net.readStream(function(source)
+            if (generations[appId] or 0)~=generation then receipt(ticket,appId,slot,false,nil,"App disabled during installation.");return end
+            if type(source)~="string" or #source<1 or #source>65536 then
+                receipt(ticket,appId,slot,false,nil,"Companion transfer failed or source exceeds 65536 bytes.");return
+            end
+            local key=appId.."/"..slot
+            local previous=runtime.entries[key]
+            if previous and previous.source==source and not previous.error then
+                previous.broadcast=true
+                receipt(ticket,appId,slot,true,previous.role)
+                return
+            end
+            local count=0
+            for _ in pairs(runtime.entries) do count=count+1 end
+            if not previous and count>=16 then receipt(ticket,appId,slot,false,nil,"Hosted companion limit reached.");return end
+            local state={}
+            if previous then
+                local ok,value=pcall(function() return json.decode(json.encode(previous.api.state)) end)
+                if ok and type(value)=="table" then state=value end
+            end
+            local ok,entry,err=pcall(compile,appId,slot,source,state)
+            if not ok then err,entry=entry,nil end
+            if not entry then receipt(ticket,appId,slot,false,nil,tostring(err));return end
+            for otherKey,other in pairs(runtime.entries) do
+                if otherKey~=key and other.appId==appId and other.role==entry.role then
+                    cleanup(entry);receipt(ticket,appId,slot,false,nil,"Duplicate hosted companion role.");return
+                end
+            end
+            cleanup(previous)
+            entry.broadcast=true
+            runtime.entries[key]=entry
+            receipt(ticket,appId,slot,true,entry.role)
+        end)
+    end)
+    net.receive("mos_auto_remove",function(_,user)
+        if user~=owner() then return end
+        local appId=net.readString()
+        if not identifier(appId) then return end
+        generations[appId]=(generations[appId] or 0)+1
+        for key,entry in pairs(runtime.entries) do
+            if entry.appId==appId then cleanup(entry);runtime.entries[key]=nil end
+        end
+        removedApps[appId]=true
+    end)
+    function runtime.find(appId,role)
+        local list={}
+        for _,entry in pairs(runtime.entries) do
+            if entry.appId==appId and (role=="" or role==entry.role) then
+                list[#list+1]={id="local:"..entry.role,role=entry.role,name=entry.name,hosted=true}
+            end
+        end
+        return list
+    end
+    function runtime.call(appId,role,action,payload)
+        for _,entry in pairs(runtime.entries) do
+            if entry.appId==appId and entry.role==role then
+                local ok,value=invoke(entry,"request",action,payload)
+                if not ok then return false,{error=tostring(value)} end
+                return true,value==nil and {} or value
+            end
+        end
+        return false,{error="Hosted companion is unavailable. Reopen the app."}
+    end
+    hook.add("ClientInitialized","mos_auto_services",function()
+        for _,entry in pairs(runtime.entries) do entry.broadcast=true end
+    end)
+    local nextPump=0
+    hook.add("think","mos_auto_service_network",function()
+        if timer.curtime()<nextPump or net.getBytesLeft()<128 then return end
+        nextPump=timer.curtime()+0.2
+        for appId in pairs(removedApps) do
+            net.start("mos_auto_unload");net.writeString(appId);net.send()
+            removedApps[appId]=nil;return
+        end
+        for key,entry in pairs(runtime.entries) do
+            if entry.broadcast and net.canWriteStream() and net.getBytesLeft()>=#(entry.encoded or "{}")+#key*2+256 then
+                net.start("mos_auto_client")
+                net.writeString(key)
+                net.writeString(entry.appId)
+                net.writeString(entry.slot)
+                net.writeString(entry.encoded or "{}")
+                net.writeStream(entry.source,false)
+                net.send()
+                entry.broadcast,entry.dirty=false,false
+                return
+            elseif not entry.broadcast and entry.dirty and net.getBytesLeft()>=#(entry.encoded or "{}")+#key+96 then
+                net.start("mos_auto_state")
+                net.writeString(key)
+                net.writeString(entry.encoded or "{}")
+                net.send()
+                entry.dirty=false
+                return
+            end
+        end
+    end)
+    local nextSync={}
+    net.receive("mos_auto_resync",function(_,user)
+        if timer.curtime()<(nextSync[user] or 0) then return end
+        nextSync[user]=timer.curtime()+5
+        for _,entry in pairs(runtime.entries) do entry.broadcast=true end
+    end)
+else
+    local removeQueue={}
+    local function removeLocal(appId)
+        for key,entry in pairs(runtime.entries) do if entry.appId==appId then cleanup(entry);runtime.entries[key]=nil end end
+    end
+    function runtime.remove(appId)
+        if not identifier(appId) then return false end
+        removeLocal(appId);removeQueue[appId]=true;return true
+    end
+    net.receive("mos_auto_unload",function() removeLocal(net.readString()) end)
+    hook.add("think","mos_auto_remove",function()
+        if net.getBytesLeft()<128 then return end
+        for appId in pairs(removeQueue) do
+            net.start("mos_auto_remove");net.writeString(appId);net.send();removeQueue[appId]=nil;return
+        end
+    end)
+    function runtime.upload(appId,slot,source,ticket)
+        local reading,writing=net.isStreaming()
+        if reading or writing or not net.canWriteStream() or net.getBytesLeft()<256 then return false end
+        net.start("mos_auto_install")
+        net.writeUInt(ticket,32)
+        net.writeString(appId)
+        net.writeString(slot)
+        net.writeStream(source,false)
+        net.send()
+        return true
+    end
+    net.receive("mos_auto_receipt",function()
+        local ticket,appId,slot=net.readUInt(32),net.readString(),net.readString()
+        local ok,role,message=net.readBool(),net.readString(),net.readString()
+        if runtime.onInstalled then runtime.onInstalled(ticket,appId,slot,ok,role,message) end
+    end)
+    local retrySync,nextResync=false,0
+    net.receive("mos_auto_client",function()
+        local key,appId,slot,encoded=net.readString(),net.readString(),net.readString(),net.readString()
+        if not net.canReadStream() then retrySync=true;return end
+        net.readStream(function(source)
+            if type(source)~="string" or #source>65536 or #encoded>4096 then retrySync=true;return end
+            local decoded,state=pcall(json.decode,encoded)
+            if not decoded or type(state)~="table" then return end
+            local previous=runtime.entries[key]
+            if previous and previous.source==source and not previous.error then previous.api.state=state;return end
+            local ok,entry=pcall(compile,appId,slot,source,state)
+            if not ok or not entry then retrySync=true;return end
+            cleanup(previous)
+            runtime.entries[key]=entry
+        end)
+    end)
+    net.receive("mos_auto_state",function()
+        local key,encoded=net.readString(),net.readString()
+        local entry=runtime.entries[key]
+        if not entry then retrySync=true;return end
+        if #encoded>4096 then return end
+        local ok,state=pcall(json.decode,encoded)
+        if ok and type(state)=="table" then entry.api.state=state end
+    end)
+    hook.add("think","mos_auto_resync",function()
+        if retrySync and timer.curtime()>=nextResync and net.getBytesLeft()>=64 then
+            nextResync=timer.curtime()+5
+            retrySync=false
+            net.start("mos_auto_resync");net.send()
+        end
+    end)
+end
+
+hook.add("think","mos_auto_services_update",function()
+    local now=timer.curtime()
+    local dt=math.min(0.05,math.max(0,now-runtime.clock))
+    runtime.clock=now
+    for _,entry in pairs(runtime.entries) do invoke(entry,"update",dt,now) end
+end)
+hook.add("removed","mos_auto_services_cleanup",function()
+    for _,entry in pairs(runtime.entries) do cleanup(entry) end
+end)
+return runtime
+
+end)()
+
+-- Get matching chip versions at https://github.com/Mooseyboi30/MaxwellOS
+local CHANGELOG = {
+    {"v51.0", "Exported text boxes automatically grow to fit wrapped lines; oversized text gives a layout error instead of silently cutting off. Added adjustable site text size (6-72). Preview text grows downward beyond its configured box while editing and keeps its first lines visible. Fixed long Website Maker text truncation, property overflow and wrapped lines. Preview uses scaled, readable text and keeps the visible portion of tall elements. Viewer preserves short text boxes and visible lines while scrolling."},
+    {"v50.4", "Computer now uploads as one self-contained chip with its app and desktop helpers bundled."},
+    {"v50.3", "Added App Manager, search, saved desktop order and pins, notifications and quiet mode, profile transfer, Wire Dashboard, two app windows and Paint history/shapes. Taskbar icons now show running apps, highlight focus and restore windows without listing inactive app history. Ctrl now toggles Desktop/last app on physical and Wire keyboards."},
+    {"v49.1", "Fixed Website Maker discovery and page loading, queued network replies, Retry status, and export metadata accidentally renaming the host chip. Generated sites keep their own name directives."},
+    {"v49.0", "Added mosapps packages, helpers, automatic companions and Sprite Demo. Improved folder discovery, package errors and queued companion replies. Desktop scans once at startup; press R or the taskbar R button to refresh installed apps manually. R inside Sprite Demo reloads that app."},
+    {"v48.4", "Paint supports click-and-drag drawing and erasing with continuous strokes between pointer samples on screens and the phone."},
+    {"v47.3", "Added independent keyboard rollover and held-key input for installed apps."},
+    {"v46.0", "Added saved PNG/JPG wallpaper selection from sf_filedata/moswallpapers."},
+    {"v45.8", "Added automatic mosapps Lua app discovery, lifecycle callbacks, and per-app saves."},
+    {"v44.7", "MaxwellNET adds forms, capability checks, action responses, subsites, navigation, favorites, storage helpers, and loading errors. Added Files and Website Maker with .txt export."},
+    {"v41.7", "Added funded player contracts with acceptance, kill verification, rewards, and cancellation refunds."},
+    {"v39.7", "MaxwellNET websites support held-button cursor dragging and scratch-off coatings."},
+    {"v39.6", "Added aim-controlled left and right click on the PC screen."},
+    {"v39.5", "The one free man crossbow bolts pierce enemies, crates, and low cover. Fixed Starfall compatibility in sprite rendering."},
+    {"v39.3", "Silenced keyboard clicks during Pong, Star Squadron, and The one free man."},
+    {"v39.2", "Solo game update hooks run only while their app is open and powered on."},
+    {"v39.1", "Updated The one free man with smooth movement and Wiremod controls, and fixed a startup crash in weapon slot initialization."},
+    {"v37.9", "Smoothed Star Squadron and Pong movement with immediate held-direction repeat."},
+    {"v37.8", "Physical screens can lock keyboard focus with E and release it with Alt. Physical and Wiremod keyboards repeat held keys."},
+    {"v37.7", "Calculator division by zero triggers a simulated crash and reboot."},
+    {"v37.6", "The HL2 Music Player continues playing when you switch apps."},
+    {"v37.5", "Added electr0n's Steam profile to Credits."},
+    {"v37.4", "Expanded the scrollable HL2 Music Player with tracks from Half-Life 2 and both episodes."},
+    {"v37.2", "Placed Settings and Credits side by side at the bottom of Apps."},
+    {"v37.1", "Added project Credits and an HL2 Music Player."},
+    {"v36.1", "MaxwellNET supports timed website sound cues, including Plinko drops and payouts."},
+    {"v36.0", "Added a five-slot save and load menu to Paint."},
+    {"v35.9", "Added scrolling to the desktop app and game lists."},
+    {"v35.8", "MaxwellNET buttons can play built-in sound cues at the viewer screen."},
+    {"v35.7", "Pong paddles follow the crosshair on linked screens."},
+    {"v35.6", "Website Viewer supports up to 64 site-defined buttons with Lua action handlers."},
+    {"v33.5", "Added an occasional Calculator greeting."},
+    {"v33.4", "Expanded Calculator with scientific functions and degree/radian modes."},
+    {"v33.3", "Fixed the pocket computer HUD opening crash."},
+    {"v33.2", "Restored the F3 Chatrooms shortcut and desktop header button."},
+    {"v33.1", "Added a flood-fill bucket to Paint."},
+    {"v33.0", "Added intermediate computer color presets and a scrollable theme list."},
+    {"v32.9", "Paint adds a scrollable 34-color palette, direct sharing from save slots, and chat thumbnails."},
+    {"v32.7", "Room setup, channels, and bans persist across uploads. Fixed a Starfall pattern-limit error when restoring them."},
+    {"v32.4", "Paint uses a 50x50 canvas, has five local save slots, and shares drawings in chat channels."},
+    {"v32.2", "Update notices direct players to GitHub for the latest chips."},
+    {"v32.1", "Fixed GitHub update detection for chatroom servers and shortened update checks to one minute."},
+    {"v31.9", "Added Paint, a desktop app with a 100x100 pixel canvas."},
+    {"v30.9", "Added GitHub update checks to both MaxwellOS chips."},
+    {"v30.7", "MaxwellOS remembers your computer name and theme. Room chips save their name and optional password in chip userdata."},
+    {"v29.7", "Added two-player Pong and gave Star Squadron enemy types, curved entrances, and diving attacks."},
+    {"v28.6", "Added Star Squadron, a solo arcade shooter with enemy formations and waves."},
+    {"v27.6", "Website Viewer supports the New Haiku button on the Haiku Generator site."},
+    {"v27.5", "Added live typing indicators for the current chatroom channel."},
+    {"v27.4", "Added GitHub update links and merged the pocket computer with lockable typing and private message alerts."},
+    {"v27.3", "Website Viewer supports scrolling and purchase inquiry buttons on sites that publish them."},
+    {"v27.2", "Added a desktop Settings app for changing colors and the computer name after setup."},
+    {"v27.0", "Closed apps pause polling and Minesweeper board generation. Chatrooms and joined multiplayer matches stay active. Rapid Wiremod input retries when bandwidth is busy, and overlapping arrow sounds are limited."},
+    {"v26.9", "Moved the changelog from the Chatrooms server picker to its own desktop app."},
+    {"v26.8", "F1 is the desktop shortcut across all apps and games."},
+    {"v26.7", "Website Viewer discovers site names separately and loads only the selected page."},
+    {"v26.6", "Desktop categories can be selected with Wiremod Keyboard arrow keys."},
+    {"v26.5", "Open Chatrooms from its desktop tile. F1 can resume it as the last-used app."},
+    {"v26.4", "F1 switches between the desktop and the last app while keeping the current chatroom connected. F6 leaves the room."},
+    {"v26.3", "The computer starts on a desktop launcher with Chatrooms, Website Viewer, utilities, and a Games tab."},
+    {"v25.3", "Website Viewer scans processors individually, keeps discovered sites selectable, and shows website chip uptime."},
+    {"v25.1", "Website Viewer opens native payment prompts from donation buttons and uses fonts published by website chips."},
+    {"v25.0", "Organized the launcher into Games and Apps tabs."},
+    {"v24.6", "Improved Website Viewer animation playback with a server fallback, smaller frame updates, and a playback warning."},
+    {"v24.5", "Website Viewer now shows live graphics and animation from website chips that publish a screen feed."},
+    {"v23.5", "Added a Website Viewer that discovers standalone Starfall website chips and shows their pages in a mini screen."},
+    {"v22.5", "Mapped F1 to the server list and F2 to Channels."},
+    {"v22.4", "Expanded the scrollable emoji picker to Unicode Emoji 18.0 with labeled categories and a shared font for chat, drafts, private messages, and server posts."},
+    {"v22.3", "Moved Emoji to F4 and Private Messages to F5 in room chat, and added a clickable Channels tab."},
+    {"v22.2", "Added a serialized Oregon Trail lobby reply to improve game discovery and clarified the message for older room servers."},
+    {"v22.1", "Renamed Games to Apps and moved Calculator, HUD, and Payments into it. Room-dependent apps are disabled in the server browser."},
+    {"v22.0", "Added a calculator to the server browser with on-screen buttons and Wiremod Keyboard support."},
+    {"v21.9", "Added a multiplayer Oregon Trail-inspired expedition with supplies, travel pace, forts, river crossings, and trail events."},
+    {"v20.9", "Added Black and White themes after the seven rainbow presets."},
+    {"v20.8", "Replaced the computer's color presets with seven themes in rainbow order."},
+    {"v20.7", "Server owners can rename or delete custom channels. Deleting a channel returns its players to General."},
+    {"v20.6", "Added a chat emoji picker with screen and keyboard controls."},
+    {"v20.5", "Added channel selection to the server board Posts tab."},
+    {"v20.4", "Added room channels. Server owners create channels from the board, and players switch between them with F8."},
+    {"v19.4", "Updated private inbox discovery to retry missing replies and distinguish them from servers predating private messages."},
+    {"v19.3", "Restored private messages in a separate F7 inbox with a connected-computer picker and the room's message filter."},
+    {"v18.3", "Added keyboard feedback, game move and outcome sounds, and @ComputerName mentions that highlight chat and notify the named player."},
+    {"v17.3", "Fixed Starfall pattern-limit errors in chat and moderation. Long messages use pattern-free trimming, and the filter checks split spellings by scanning characters directly."},
+    {"v17.1", "Payments use the native economy prompt. Recipients load independently of economy support, and bandwidth checks use the actual list size."},
+    {"v16.9", "Added F6 payments to the room owner and connected players, with an editable amount and a separate confirmation before sending in-game money."},
+    {"v14.9", "Fixed multiplayer game discovery to use a named server response, and separated unsupported games from missing server replies."},
+    {"v14.8", "Added UNO lobbies for two to four players, with private hands, action cards, and rematches."},
+    {"v13.8", "Room and computer names now reject listed slurs embedded in longer names or separated by spaces or punctuation. The chat filter also checks split spellings."},
+    {"v13.7", "Servers now deny computer names that contain a listed slur. Press F4 in the server picker to choose another name."},
+    {"v13.6", "The chatroom automatically kicks a player after three blocked messages. The sender sees the reason privately, and a kick resets their strike count."},
+    {"v13.5", "Added a server-side slur filter. Blocked messages stay out of chat, and only the sender sees the block notice. Ordinary swearing is allowed."},
+    {"v13.4", "Added Easy, Standard, and Hard Minesweeper presets and an optional No Guess mode that checks boards for a deduction-only solution."},
+    {"v13.3", "Minesweeper now keeps the first revealed square and all neighboring squares free of mines, so the first reveal opens an area."},
+    {"v13.2", "Multiplayer matches now tell the remaining player who left and which game closed."},
+    {"v13.1", "Added a Battleship ships-sunk tracker. A sinking shot now names the player, grid coordinate, and ship."},
+    {"v13.0", "Added a release history below the server picker. The newest entry opens automatically, and earlier updates are available with Page Up and Page Down."},
+    {"v12.9", "Battleship now lets both players place and rotate their own ships and undo placements. Firing unlocks when both fleets are complete."},
+    {"v12.8", "Added Battleship with two-player lobbies, hidden fleets, automatic placement, alternating shots, and rematches."},
+    {"v11.8", "Flipped the chessboard for Black and matched the arrow keys to the player's view."},
+    {"v11.7", "Added room chat and HUD announcements when someone creates a multiplayer lobby. Future multiplayer games share the announcement path."},
+    {"v11.6", "Added legal chess move hints and a scrollable list of the last 64 moves in standard algebraic notation."},
+    {"v11.5", "Added multiplayer Chess with separate lobbies, checkmate, stalemate, castling, en passant, pawn promotion, and rematches."},
+    {"v10.5", "Added Tic-Tac-Toe rematches. Both players press R after a win or draw to reset the board."},
+    {"v10.4", "Added a Games menu for Tic-Tac-Toe and solo Minesweeper, with a safe first reveal, flags, and restart."},
+    {"v9.4", "Added two-player Tic-Tac-Toe with separate lobby instances, turn validation, and cleanup when players leave."},
+    {"v8.4", "Added a scrollbar to Recent Posts on the server board, with access to all 24 retained posts."},
+    {"v8.3", "The optional chat HUD now shows the room name and the latest six lines, including moderation alerts."},
+    {"v7.3", "Added a connected-computer recipient picker for private messages and an optional F5 HUD label for the selected chat."},
+    {"v7.2", "Added startup computer names, duplicate-name checks, public chat attribution, and room-scoped private messaging."},
+    {"v6.2", "Added four color presets: Crimson, Glacier, Rose, and Slate."},
+    {"v6.1", "Added startup screens for choosing a computer color and configuring the server room name and optional password."},
+    {"v5.1", "Added room bans, a Banned tab for unbanning, and computer alerts when a player is kicked or banned."},
+    {"v4.1", "Added a live connected-player roster and owner-only kick controls. Kicked players see a notice and can rejoin."},
+    {"v3.1", "Updated the workspace rules to keep both chip versions matched."},
+    {"v2.1", "Added a confirmation warning for outdated or ahead servers. Players can continue joining after the warning. The server version was synced after testing."},
+    {"v1.0", "Started tracking both chip versions and showing matching, outdated, ahead, or unknown server versions."},
+    {"Before v1.0 · Room and text", "Allowed open rooms when the password is blank. Added width-based wrapping to the typing box, chat transcript, and server board."},
+    {"Before v1.0 · Discovery", "Added discovery retries, direct processor scans, a wired RoomServer-to-ServerChip fallback, and network mismatch diagnostics."},
+    {"Before v1.0 · Wire keyboard", "Added the server screen's recent-post board with author names. Switched the computer to Wiremod Keyboard input."},
+    {"Before v1.0 · Server picker", "Added a server list, masked passwords, server-side authentication, and the ability to leave a room."},
+    {"Before v1.0 · Screen chat", "Moved chat onto a linked Starfall screen with on-screen typing, message history, and scrolling."},
+    {"Before v1.0 · First release", "Introduced the chatroom server and auto-connecting computer chips, with GMod chat commands and a 24-message history."}
+}
+
+local function repeatsKey(key)
+    return key == 8 or key == 127 or (key >= 17 and key <= 20)
+        or (key >= 32 and key <= 126) or (key >= 128 and key <= 137)
+end
+
+
+local MAXWELLNET = {
+    capabilities = {
+        api = 2, subsites = true, buttons = true, pointer = true, textFields = true, actionResults = true,
+        navigation = true, scrolling = true, sounds = true, storageHelper = true,
+        maxButtons = 64, maxFields = 8, maxCommands = 384, maxHeight = 1023
+    }
+}
+function MAXWELLNET.clean(value, limit)
+    return type(value) == "string" and value:sub(1, limit):gsub("%c", " ") or ""
+end
+function MAXWELLNET.identifier(value)
+    return type(value) == "string" and #value > 0 and #value <= 40
+        and value:match("^[A-Za-z0-9_-]+$") ~= nil
+end
+function MAXWELLNET.route(value)
+    if value == nil or value == "" then return "home" end
+    if type(value) == "string" and #value <= 64 and value:match("^[A-Za-z0-9_/-]+$") then return value end
+    return "home"
+end
+function MAXWELLNET.extensions(options, height)
+    local result = {inputs = {}, links = {}, missing = {}}
+    for _, kind in ipairs({"inputs", "links"}) do
+        local entries = type(options[kind]) == "table" and options[kind] or {}
+        local seen = {}
+        for i = 1, math.min(#entries, kind == "inputs" and 8 or 16) do
+            local item = entries[i]
+            if type(item) == "table" then
+                local x, y, w, h = item[1], item[2], item[3], item[4]
+                if type(x) == "number" and type(y) == "number" and type(w) == "number" and type(h) == "number"
+                    and x >= 0 and y >= 0 and w >= 1 and h >= 1 and x + w <= 512 and y + h <= height then
+                    if kind == "inputs" and MAXWELLNET.identifier(item[6]) and not seen[item[6]] then
+                        seen[item[6]] = true
+                        result.inputs[#result.inputs + 1] = {
+                            math.floor(x), math.floor(y), math.floor(w), math.floor(h),
+                            MAXWELLNET.clean(item[5], 32), item[6],
+                            math.max(1, math.min(160, math.floor(tonumber(item[7]) or 80))),
+                            MAXWELLNET.clean(item[8], 160)
+                        }
+                    elseif kind == "links" and type(item[6]) == "string" then
+                        result.links[#result.links + 1] = {
+                            math.floor(x), math.floor(y), math.floor(w), math.floor(h),
+                            MAXWELLNET.clean(item[5], 32), MAXWELLNET.clean(item[6], 32), MAXWELLNET.route(item[7])
+                        }
+                    end
+                end
+            end
+        end
+    end
+    if type(options.requires) == "table" then
+        for i = 1, math.min(#options.requires, 8) do
+            local feature = options.requires[i]
+            if type(feature) == "string" and not MAXWELLNET.capabilities[feature] then
+                result.missing[#result.missing + 1] = MAXWELLNET.clean(feature, 32)
+            end
+        end
+    end
+    return result
+end
+function MAXWELLNET.validFrame(frame)
+    if type(frame) ~= "table" or #frame < 1 or #frame > 384 then return false end
+    for _, command in ipairs(frame) do
+        if type(command) ~= "table" or (command[1] ~= "rect" and command[1] ~= "text") then return false end
+        for i = 2, 8 do
+            local value = command[i]
+            local limit = i >= 6 and 255 or (i == 3 and 1023 or 512)
+            if type(value) ~= "number" or not (value >= 0 and value <= limit) then return false end
+        end
+        if command[2] + command[4] > 512 or command[3] + command[5] > 1023 then return false end
+        if command[1] == "text" and (type(command[9]) ~= "string" or #command[9] > 512) then return false end
+    end
+    return true
+end
+
+MAXWELLNET.announcedSites={}
+hook.add("remote", "maxwellnet_capabilities", function(sender, _, protocol, id, name)
+    if protocol == "starfall_website_capabilities_v1" then return MAXWELLNET.capabilities end
+    if SERVER and protocol=="starfall_website_register_v1" and sender and sender:isValid()
+        and sender:getClass()=="starfall_processor" and id==sender:entIndex()
+        and type(name)=="string" and #name>0 and #name<=32 then
+        MAXWELLNET.announcedSites[id]={chip=sender,name=name,expires=timer.curtime()+10}
+    end
+end)
+
+if SERVER then
+
+-- Spawn one computer per player. Match NETWORK to the server chip.
+local NETWORK = "lobby"
+local PROTOCOL = "sf_chatroom_v2"
+local server
+local room
+local roomVersion = ""
+local typingNames = ""
+local channelName = "General"
+local roomNotice = ""
+local sequence = 0
+local nextDiscovery = 0
+local history = {}
+local ready = false
+local nextPost = 0
+local historyDirty = true
+local available = {}
+local directorySignature
+local nextDirectoryRequest = 0
+local wiredServer
+local watchingGames = false
+local gameVisible, hasWatchedMatch = false, false
+local watchedVariant = "tic"
+local gameRevision = -1
+local gameNotice = ""
+local gamePollStatus = ""
+local paymentQuote
+local watchingPrivate = false
+local privateSignature
+local paymentSequence = 0
+local nextGameAction = 0
+local nextChessHint = 0
+
+local function sendHistory()
+    if not historyDirty or not ready or not owner():isValid() then return end
+    local bytes = 32 + #(room or "") + #roomNotice + #channelName + #typingNames
+    for _, entry in ipairs(history) do bytes = bytes + #entry.line + 2 end
+    if net.getBytesLeft() < bytes then return end
+    net.start("room_history")
+    net.writeString(room or "")
+    net.writeString(roomVersion)
+    net.writeUInt(#history, 5)
+    for _, entry in ipairs(history) do
+        net.writeString(entry.line)
+        net.writeBool(entry.alert)
+    end
+    net.writeString(roomNotice)
+    net.writeUInt(sequence, 32)
+    net.writeString(channelName)
+    net.writeString(typingNames)
+    net.send(owner())
+    historyDirty = false
+end
+
+local function request(target, action, value, extra)
+    if not target or not target:isValid() then return end
+    -- A processor can still exist after its script stops or is reloaded.
+    local ok, results = pcall(hook.runRemote, target, PROTOCOL, NETWORK, action, value, extra)
+    if ok then return results[1] end
+end
+
+local function syncGames()
+    if not watchingGames or not server or not room or net.getBytesLeft() < 1200 then return end
+    local snapshot
+    if watchedVariant == "trail" and json then
+        local trailReply = request(server, "trail_snapshot", gameRevision)
+        if trailReply and type(trailReply[1]) == "string" then
+            local ok, decoded = pcall(json.decode, trailReply[1])
+            if ok and type(decoded) == "table" then snapshot = decoded end
+        end
+    end
+    if not snapshot then
+        local reply = request(server, "game_snapshot", gameRevision, watchedVariant)
+        snapshot = reply and reply[1]
+    end
+    local pollStatus = ""
+    if type(snapshot) ~= "table" then
+        local legacy = request(server, "game_state", gameRevision, watchedVariant)
+        if legacy and type(legacy[1]) == "number"
+            and (legacy[4] == watchedVariant or watchedVariant == "tic" or legacy[1] == gameRevision) then
+            snapshot = {variant = watchedVariant, revision = legacy[1], matches = legacy[2],
+                current = legacy[3], notice = legacy[5]}
+        elseif legacy then
+            pollStatus = "This server does not support this game."
+        elseif watchedVariant == "trail" and tonumber(roomVersion) and tonumber(roomVersion) < 21.9 then
+            pollStatus = "Update the room server to play Oregon Trail."
+        else
+            pollStatus = "No game response from the server. Retrying..."
+        end
+    end
+    if type(snapshot) == "table" and (snapshot.supported == false or snapshot.variant ~= watchedVariant) then
+        pollStatus = "This server does not support this game."
+    end
+    local revision = gameRevision
+    if pollStatus == "" and type(snapshot.revision) == "number" then
+        revision = snapshot.revision
+        if revision ~= gameRevision and type(snapshot.matches) ~= "table" then
+            revision = gameRevision
+            pollStatus = "Incomplete game response from the server. Retrying..."
+        end
+    elseif pollStatus == "" then
+        pollStatus = "Invalid game response from the server. Retrying..."
+    end
+    local changed = revision ~= gameRevision and type(snapshot.matches) == "table"
+    if changed then hasWatchedMatch = type(snapshot.current) == "table" end
+    if not gameVisible and not hasWatchedMatch then
+        watchingGames = false
+        timer.remove("chatroom_games_poll")
+    end
+    if not changed and gameNotice == "" and pollStatus == gamePollStatus then return end
+    net.start("room_games_state")
+    net.writeTable({
+        changed = changed,
+        matches = changed and snapshot.matches or {},
+        current = changed and snapshot.current or nil,
+        variant = watchedVariant,
+        notice = changed and type(snapshot.notice) == "string" and snapshot.notice ~= "" and snapshot.notice
+            or (gameNotice ~= "" and gameNotice or pollStatus),
+        clearNotice = pollStatus == "" and gamePollStatus ~= ""
+    })
+    net.send(owner())
+    if changed then gameRevision = revision end
+    gameNotice, gamePollStatus = "", pollStatus
+end
+
+local function discover()
+    local now = timer.curtime()
+    if not ready or not owner():isValid() or now < nextDiscovery then return end
+    nextDiscovery = now + 2
+    local directory = {}
+    local detail = "Check that the server processor is running."
+    local function add(candidate, name, passwordRequired, version)
+        if not candidate or not candidate:isValid() or candidate:getClass() ~= "starfall_processor"
+            or type(name) ~= "string" or name == "" then return end
+        directory[candidate:entIndex()] = {
+            chip = candidate,
+            name = name:gsub("%c", " "):sub(1, 40),
+            passwordRequired = passwordRequired ~= false,
+            version = type(version) == "string" and version:match("^%d%d?%d?%.%d$") or ""
+        }
+    end
+
+    local function probe(candidate)
+        local reply = request(candidate, "probe")
+        if reply and type(reply[2]) == "string" then
+            if reply[2] == NETWORK then
+                add(candidate, reply[1], reply[3], reply[4])
+            else
+                detail = "Server network differs from " .. NETWORK:sub(1, 24) .. "."
+            end
+        else
+            reply = request(candidate, "discover_index") or request(candidate, "discover")
+            if reply then add(candidate, reply[2], reply[3], reply[4]) end
+        end
+    end
+
+    if wiredServer and wiredServer:isValid() then
+        detail = "Wired processor did not answer the chatroom probe."
+        if wiredServer:getClass() == "starfall_processor" then probe(wiredServer) end
+    end
+
+    -- Probe actual processors so discovery also works when a broadcast has no replies.
+    if find then
+        local ok, processors = pcall(find.byClass, "starfall_processor")
+        if ok then
+            local self = chip()
+            for _, candidate in ipairs(processors) do
+                if candidate ~= self and candidate ~= wiredServer then probe(candidate) end
+            end
+        elseif not (wiredServer and wiredServer:isValid()) then
+            detail = "Auto-scan unavailable. Wire RoomServer to ServerChip."
+        end
+    end
+
+    local function collect(results)
+        for _, result in ipairs(results) do
+            local candidate, name = result[1], result[2]
+            if type(candidate) == "number" then
+                if candidate >= 1 and candidate <= 65535 and candidate % 1 == 0 then
+                    candidate = entity(candidate)
+                else
+                    candidate = nil
+                end
+            elseif type(candidate) ~= "Entity" then
+                candidate = nil
+            end
+            local existing = candidate and candidate:isValid() and directory[candidate:entIndex()]
+            if not existing then add(candidate, name, result[3], result[4]) end
+        end
+    end
+    local ok, results = pcall(hook.runRemote, nil, PROTOCOL, NETWORK, "discover_index")
+    if ok then collect(results) end
+    available = directory
+    local ids = {}
+    for id in pairs(directory) do ids[#ids + 1] = id end
+    table.sort(ids)
+    local signature = {}
+    local count = math.min(#ids, 128)
+    if count > 0 then detail = "" end
+    local bytes = 32 + #detail
+    for i = 1, count do
+        local id = ids[i]
+        local entry = directory[id]
+        signature[i] = id .. ":" .. entry.version .. ":" .. tostring(entry.passwordRequired) .. ":" .. #entry.name .. ":" .. entry.name
+        bytes = bytes + #entry.name + #entry.version + 5
+    end
+    signature = detail .. "\n" .. table.concat(signature)
+    if signature == directorySignature or net.getBytesLeft() < bytes then return end
+    net.start("room_directory")
+    net.writeString(detail)
+    net.writeUInt(count, 8)
+    for i = 1, count do
+        net.writeUInt(ids[i], 16)
+        net.writeString(directory[ids[i]].name)
+        net.writeBool(directory[ids[i]].passwordRequired)
+        net.writeString(directory[ids[i]].version)
+    end
+    net.send(owner())
+    directorySignature = signature
+end
+
+local function clearRoom(notice)
+    server, room, sequence = nil, nil, 0
+    roomVersion = ""
+    channelName, typingNames = "General", ""
+    roomNotice = notice or ""
+    history = {}
+    paymentQuote = nil
+    watchingPrivate, privateSignature = false, nil
+    watchingGames, gameVisible, hasWatchedMatch, gameRevision, gameNotice = false, false, false, -1, ""
+    timer.remove("chatroom_games_poll")
+    historyDirty = true
+    nextDiscovery = 0
+    sendHistory()
+end
+
+local function update()
+    if not server then
+        sendHistory()
+        discover()
+        return
+    end
+
+    local reply = request(server, "read", sequence)
+    if reply and reply[1] == "filter_kicked" and reply[2] == nil then
+        clearRoom("your message was blocked. You were kicked after 3 blocked messages.")
+        return
+    end
+    if reply and reply[2] == nil and (reply[1] == "kicked" or reply[1] == "banned") then
+        clearRoom("You were " .. reply[1] .. " from the chatroom.")
+        return
+    end
+    local restarted = false
+    if reply and type(reply[2]) == "number" and (reply[2] < sequence
+        or (type(reply[5]) == "string" and reply[5] ~= channelName)) then
+        sequence = 0
+        history = {}
+        restarted = true
+        reply = request(server, "read", sequence)
+    end
+    if not reply or type(reply[1]) ~= "string" or type(reply[2]) ~= "number"
+        or type(reply[3]) ~= "table" then
+        clearRoom()
+        return
+    end
+
+    local typing = type(reply[7]) == "string" and reply[7]:sub(1, 40) or ""
+    historyDirty = historyDirty or restarted or room ~= reply[1] or sequence ~= reply[2] or typingNames ~= typing
+    typingNames = typing
+    room = reply[1]
+    channelName = type(reply[5]) == "string" and reply[5] or "General"
+    sequence = reply[2]
+    local alerts = type(reply[4]) == "table" and reply[4] or {}
+    for index, line in ipairs(reply[3]) do
+        if type(line) == "string" then
+            history[#history + 1] = {line = line, alert = alerts[index] == true}
+            if #history > 24 then table.remove(history, 1) end
+        end
+    end
+    sendHistory()
+end
+
+hook.add("ClientInitialized", "chatroom_history", function(ply)
+    if ply ~= owner() then return end
+    ready = true
+    historyDirty = true
+    directorySignature = nil
+    nextDiscovery = 0
+    sendHistory()
+end)
+
+wire.adjustInputs({"KeyboardKeys", "KeyboardUser", "ServerChip", "Power", "DashboardValue1","DashboardValue2","DashboardValue3","DashboardValue4","DashboardLabel1","DashboardLabel2","DashboardLabel3","DashboardLabel4"}, {"array", "entity", "entity", "number", "number","number","number","number","string","string","string","string"})
+wiredServer = wire.ports.ServerChip
+local heldKeys = {}
+local pendingKeys, firstPendingKey, lastPendingKey = {}, 1, 0
+local keyRetryScheduled = false
+local keyboardActive = false
+local sentKeyboardActive, sentPower
+local wirePowered = true
+
+local dashboardOutputs={0,0,0,0}
+wire.adjustOutputs({"Control1","Control2","Control3","Control4"},{"number","number","number","number"})
+local nextDashboard=0
+net.receive("mos_dashboard_request",function(_,ply)
+    if ply~=owner() or timer.curtime()<nextDashboard then return end
+    nextDashboard=timer.curtime()+0.1
+    local changing=net.readBool()
+    if changing then
+        local index,value=net.readUInt(3),net.readFloat()
+        if not wirePowered or index<1 or index>4 or value~=value or math.abs(value)>1000000 then return end
+        dashboardOutputs[index]=value;wire.ports["Control"..index]=value
+    end
+    if net.getBytesLeft()<512 then return end
+    net.start("mos_dashboard_state")
+    for i=1,4 do
+        local value=tonumber(wire.ports["DashboardValue"..i]) or 0
+        if value~=value or math.abs(value)>1000000 then value=0 end
+        net.writeFloat(value)
+        net.writeString(tostring(wire.ports["DashboardLabel"..i] or ("Input "..i)):sub(1,24))
+        net.writeFloat(dashboardOutputs[i])
+    end
+    net.send(ply)
+end)
+
+local function syncKeyboard()
+    if not ready or net.getBytesLeft() < 32 then return end
+    if keyboardActive == sentKeyboardActive and wirePowered == sentPower then return end
+    net.start("room_keyboard")
+    net.writeBool(keyboardActive)
+    net.writeBool(wirePowered)
+    net.send(owner())
+    sentKeyboardActive, sentPower = keyboardActive, wirePowered
+end
+
+local function flushKeyboard()
+    if not ready or not wirePowered or not keyboardActive or firstPendingKey > lastPendingKey then return end
+    local count = math.min(lastPendingKey - firstPendingKey + 1, 32, math.floor(net.getBytesLeft()) - 32)
+    if count > 0 then
+        net.start("room_keys")
+        net.writeUInt(count, 9)
+        for i = firstPendingKey, firstPendingKey + count - 1 do
+            net.writeUInt(pendingKeys[i], 8)
+            pendingKeys[i] = nil
+        end
+        firstPendingKey = firstPendingKey + count
+        if firstPendingKey > lastPendingKey then firstPendingKey, lastPendingKey = 1, 0 end
+        net.send(owner())
+    end
+    if firstPendingKey <= lastPendingKey and not keyRetryScheduled then
+        keyRetryScheduled = true
+        timer.simple(0.025, function()
+            keyRetryScheduled = false
+            flushKeyboard()
+        end)
+    end
+end
+
+local function syncWirePower()
+    local powered = not wire.isConnected(chip(), "Power") or wire.ports.Power ~= 0
+    if powered ~= wirePowered then
+        wirePowered = powered
+        heldKeys = {}
+        pendingKeys, firstPendingKey, lastPendingKey = {}, 1, 0
+        if not powered then gameVisible = false end
+    end
+    syncKeyboard()
+end
+
+hook.add("input", "chatroom_keyboard", function(port, value)
+    if port == "Power" then
+        syncWirePower()
+        return
+    end
+    if port == "ServerChip" then
+        wiredServer = value
+        nextDiscovery = 0
+        return
+    end
+    if port == "KeyboardUser" then
+        local active = value == owner()
+        if active ~= keyboardActive then
+            keyboardActive = active
+            heldKeys = {}
+            pendingKeys, firstPendingKey, lastPendingKey = {}, 1, 0
+        end
+        syncKeyboard()
+        return
+    end
+    if port ~= "KeyboardKeys" or not wirePowered or not keyboardActive then return end
+
+    local current = {}
+    for _, key in ipairs(value) do
+        if type(key) == "number" and key >= 0 and key <= 255 and key % 1 == 0
+            and not current[key] then
+            current[key] = heldKeys[key] or (repeatsKey(key) and timer.curtime() + 0.38 or true)
+            if ready and not heldKeys[key] and lastPendingKey - firstPendingKey < 127 then
+                lastPendingKey = lastPendingKey + 1
+                pendingKeys[lastPendingKey] = key
+            end
+        end
+    end
+    heldKeys = current
+    flushKeyboard()
+end)
+
+hook.add("ClientInitialized", "chatroom_keyboard", function(ply)
+    if ply ~= owner() then return end
+    sentKeyboardActive = nil
+    syncWirePower()
+end)
+local wireArcade = 0
+net.receive("room_arcade_repeat", function(_, ply)
+    if ply == owner() then wireArcade = net.readUInt(2) end
+end)
+
+timer.create("maxwellos_wire_repeat", 0.07, 0, function()
+    if not ready or not wirePowered or not keyboardActive then return end
+    local now = timer.curtime()
+    for key, due in pairs(heldKeys) do
+        local immediate = (wireArcade == 1 and (key == 19 or key == 20))
+            or (wireArcade == 2 and (key == 17 or key == 18))
+            or (wireArcade == 3 and (key == 32 or (key >= 17 and key <= 20)
+                or key == 87 or key == 65 or key == 83 or key == 68
+                or key == 119 or key == 97 or key == 115 or key == 100))
+        if (wireArcade ~= 3 or immediate) and type(due) == "number" and (now >= due or (immediate and due - now > 0.07))
+            and lastPendingKey-firstPendingKey<127 then
+            heldKeys[key] = now + 0.07
+            lastPendingKey = lastPendingKey + 1
+            pendingKeys[lastPendingKey] = key
+        end
+    end
+    flushKeyboard()
+end)
+
+timer.create("maxwellos_wire_held",0.1,0,function()
+    if not ready or not keyboardActive or not wirePowered then return end
+    local keys={}
+    for key in pairs(heldKeys) do keys[#keys+1]=key end
+    if net.getBytesLeft()<#keys+64 then return end
+    net.start("room_held_keys")
+    net.writeUInt(#keys,9)
+    for _,key in ipairs(keys) do net.writeUInt(key,8) end
+    net.send(owner())
+end)
+
+timer.create("chatroom_keyboard_sync", 0.5, 0, syncWirePower)
+
+
+local nextCompanionRequest=0
+local companionReplies={}
+local function flushCompanionReply()
+    local reply=companionReplies[1]
+    if not reply or net.getBytesLeft()<#reply.data+80 then return end
+    table.remove(companionReplies,1)
+    net.start("mos_companion_reply")
+    net.writeUInt(reply.ticket,16)
+    net.writeBool(reply.ok)
+    net.writeString(reply.data)
+    net.send(owner())
+end
+hook.add("think","maxwellos_companion_replies",flushCompanionReply)
+net.receive("mos_companion_request",function(_,ply)
+    if ply~=owner() then return end
+    local ticket,operation=net.readUInt(16),net.readUInt(1)
+    local appId,targetId=net.readString(),net.readUInt(16)
+    local action,encoded=net.readString(),net.readString()
+    local hostedRole=net.readString()
+    local function respond(ok,value)
+        local success,data=pcall(json.encode,value)
+        if not success or type(data)~="string" or #data>6000 then
+            ok,data=false,json.encode({error="Companion returned unsupported or oversized data."})
+        end
+        if #companionReplies<16 then
+            companionReplies[#companionReplies+1]={ticket=ticket,ok=ok,data=data}
+            flushCompanionReply()
+        end
+    end
+    if timer.curtime()<nextCompanionRequest then respond(false,{error="Companion is busy. Press R to reload and retry."});return end
+    nextCompanionRequest=timer.curtime()+0.15
+    if not appId:match("^[a-z0-9_-]+$") or #appId>32 or #action>40 or #encoded>2048 then
+        respond(false,{error="Invalid companion request."});return
+    end
+    if operation==0 then
+        local ok,replies=pcall(hook.runRemote,nil,"maxwellos_app_companion_discover_v1",appId)
+        local list,seen=MOS_SERVICES.find(appId,action),{}
+        for _,entry in ipairs(ok and type(replies)=="table" and replies or {}) do
+            local id,role,name=entry[1],entry[2],entry[3]
+            local target=type(id)=="number" and id>=1 and id<=65535 and id%1==0 and entity(id)
+            if target and target:isValid() and target:getClass()=="starfall_processor" and not seen[id]
+                and type(role)=="string" and type(name)=="string" and (action=="" or role==action) and #list<32 then
+                seen[id]=true
+                list[#list+1]={id=id,role=role:sub(1,40),name=name:sub(1,48)}
+            end
+        end
+        table.sort(list,function(a,b) return tostring(a.id)<tostring(b.id) end)
+        respond(true,{companions=list})
+        return
+    end
+    if hostedRole~="" then
+        local decoded,payload=pcall(json.decode,encoded)
+        if not decoded then respond(false,{error="Invalid request data."});return end
+        respond(MOS_SERVICES.call(appId,hostedRole,action,payload))
+        return
+    end
+    local target=entity(targetId)
+    if not target or not target:isValid() or target:getClass()~="starfall_processor" then
+        respond(false,{error="Companion chip is unavailable."});return
+    end
+    local discovered,replies=pcall(hook.runRemote,target,"maxwellos_app_companion_discover_v1",appId)
+    if not discovered or type(replies)~="table" or type(replies[1])~="table" or replies[1][1]~=targetId then
+        respond(false,{error="The target does not support this app."});return
+    end
+    local decoded,payload=pcall(json.decode,encoded)
+    if not decoded then respond(false,{error="Invalid request data."});return end
+    local called,result=pcall(hook.runRemote,target,"maxwellos_app_companion_call_v1",appId,action,payload)
+    local value=called and type(result)=="table" and type(result[1])=="table" and result[1][1]
+    if value==nil then respond(false,{error="No companion response."})
+    else respond(true,value) end
+end)
+
+net.receive("room_directory_request", function(_, ply)
+    if ply ~= owner() then return end
+    local now = timer.curtime()
+    if now < nextDirectoryRequest then return end
+    nextDirectoryRequest = now + 1
+    ready = true
+    historyDirty = true
+    sentKeyboardActive = nil
+    directorySignature = nil
+    nextDiscovery = 0
+    syncWirePower()
+    update()
+end)
+
+local requestedWebsiteButtons, requestedWebsiteInputs
+local nextWebsiteRequest, requestedWebsiteId, requestedWebsiteRoute = 0, 0, "home"
+function MAXWELLNET.result(ply, id, result)
+    if net.getBytesLeft() < 1024 then return end
+    local response = {id = id, route = requestedWebsiteRoute}
+    if type(result) == "table" then
+        response.message = MAXWELLNET.clean(result.message, 160)
+        response.status = result.ok == false and "error" or "success"
+        response.sound = MAXWELLNET.clean(result.sound, 16)
+        response.navigate = MAXWELLNET.clean(result.navigate, 32)
+        response.nextRoute = type(result.route) == "string" and MAXWELLNET.route(result.route) or nil
+    elseif type(result) == "string" then
+        response.sound = result
+    end
+    net.start("room_website_result")
+    net.writeTable(response)
+    net.send(ply)
+    local sounds = {click=1, success=2, error=3, splash=4, chime=5}
+    if sounds[response.sound] and net.getBytesLeft() >= 64 then
+        net.start("room_website_sound")
+        net.writeUInt(id,16)
+        net.writeUInt(sounds[response.sound],3)
+        net.send(ply)
+    end
+end
+function MAXWELLNET.values(values)
+    local result = {}
+    if type(values) ~= "table" then return result end
+    for _, field in ipairs(requestedWebsiteInputs or {}) do
+        local value = values[field[6]]
+        if type(value) == "string" then result[field[6]] = MAXWELLNET.clean(value, field[7]) end
+    end
+    return result
+end
+local function websiteRequest(ply,id,route)
+    if ply ~= owner() then return end
+    local now = timer.curtime()
+    if now < nextWebsiteRequest then return end
+    nextWebsiteRequest = now + 0.4
+    local sites, seen = {}, {}
+    local function clean(value, limit)
+        return type(value) == "string" and value:sub(1, limit):gsub("[^ -~]", " ") or ""
+    end
+    local function collect(results, target)
+        if type(results) ~= "table" then return end
+        for _, result in ipairs(results) do
+            if type(result) == "table" and type(result[1]) == "number" then
+                local candidate = target or (result[1] >= 1 and result[1] <= 65535
+                    and result[1] % 1 == 0 and entity(result[1]))
+                local name = clean(result[2], 32)
+                if candidate and candidate:isValid() and candidate:getClass() == "starfall_processor" and name ~= "" then
+                    local index = candidate:entIndex()
+                    if not seen[index] then
+                        local site = {id = index, name = name, chip = candidate}
+                        seen[index] = site
+                        sites[#sites + 1] = site
+                    end
+                end
+            end
+        end
+    end
+    local function discover(processor)
+        local ok, results = pcall(hook.runRemote, processor, "starfall_website_discover_v1")
+        if ok then collect(results, processor) end
+    end
+    for siteId,entry in pairs(MAXWELLNET.announcedSites) do
+        if timer.curtime()<entry.expires and entry.chip:isValid() then
+            collect({{siteId,entry.name}},entry.chip)
+        else MAXWELLNET.announcedSites[siteId]=nil end
+    end
+    if wiredServer and wiredServer:isValid() then discover(wiredServer) end
+    if find then
+        local ok, processors = pcall(find.byClass, "starfall_processor")
+        if ok and type(processors) == "table" then
+            local self = chip()
+            for _, processor in ipairs(processors) do
+                if processor ~= self and processor ~= wiredServer then discover(processor) end
+            end
+        end
+    end
+    discover(nil)
+    table.sort(sites, function(first, second) return first.id < second.id end)
+
+    local selected = seen[id]
+    local page
+    if selected then
+        local ok, results = pcall(hook.runRemote, selected.chip, "starfall_website_page_v1", MAXWELLNET.capabilities, route)
+        local result = ok and type(results) == "table" and results[1]
+        if type(result) == "table" and type(result[4]) == "table" then
+            local function bounded(value, lower, upper, default)
+                if type(value) == "number" and value >= lower and value <= upper then return math.floor(value) end
+                return default
+            end
+            local style = type(result[6]) == "table" and result[6] or {}
+            local amounts = type(result[7]) == "table" and result[7] or {}
+            page = {
+                title = clean(result[3], 26), lines = {}, amounts = {},
+                mode = result[5] == "demo_timeline_v1" and 1 or (result[5] == "donation_buttons_v1" and 2 or 0),
+                face = clean(style[1], 40), size = bounded(style[2], 12, 64, 25),
+                weight = bounded(style[3], 100, 1000, 500),
+                uptime = bounded(type(result[8]) == "number" and result[8] * 10, 0, 4294967295, 0)
+            }
+            local options = type(result[9]) == "table" and result[9] or {}
+            page.height = bounded(options[1], 512, 1023, 512)
+            page.extensions = MAXWELLNET.extensions(options, page.height)
+            page.buttons = {}
+            local layout = type(options.buttons) == "table" and options.buttons
+                or {{options[2], options[3], options[4], options[5], options[6], options[7]}}
+            for i = 1, math.min(#layout, 64) do
+                local item = layout[i]
+                if type(item) == "table" then
+                    local button = {
+                        bounded(item[1], 0, 511, 0), bounded(item[2], 0, 1022, 0),
+                        bounded(item[3], 1, 512, 0), bounded(item[4], 1, 512, 0),
+                        clean(item[5], 60), ""
+                    }
+                    local action = item[6]
+                    if not options.buttons and (button[5] == "generate_haiku_v1" or button[5] == "plinko_drop_v1") then
+                        action = button[5]
+                    end
+                    if type(action) == "string" and #action <= 40 and action:match("^[A-Za-z0-9_-]+$") then
+                        button[6] = action
+                    end
+                    if button[3] > 0 and button[4] > 0 and button[1] + button[3] <= 512
+                        and button[2] + button[4] <= page.height and button[5] ~= "" then
+                        page.buttons[#page.buttons + 1] = button
+                    end
+                end
+            end
+            for i = 1, math.min(#result[4], 5) do page.lines[i] = clean(result[4][i], 42) end
+            for i = 1, 3 do page.amounts[i] = bounded(amounts[i], 1, 2147483647, 0) end
+        end
+    end
+    local count = math.min(#sites, 32)
+    local bytes = 16
+    for i = 1, count do bytes = bytes + 4 + #sites[i].name end
+    if page then
+        -- Bound the actual table encoding instead of reserving 9 KB for every page.
+        local function tableBytes(value)
+            if type(value)=="string" then return #value+5 end
+            if type(value)~="table" then return 10 end
+            local size=4
+            for key,item in pairs(value) do size=size+tableBytes(key)+tableBytes(item) end

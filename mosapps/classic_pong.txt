@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_pong",name="Pong",legacyTab="pong",width=512,height=512,
+    open=function(api) api.legacy("open","pong") end,
+    draw=function(api) api.legacy("draw","pong") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","pong",x,y,right) end,
+    key=function(api,key) api.legacy("key","pong",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","pong") end end,
+    close=function(api) api.legacy("close","pong") end
+}

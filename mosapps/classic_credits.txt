@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_credits",name="Credits",legacyTab="credits",width=512,height=512,
+    open=function(api) api.legacy("open","credits") end,
+    draw=function(api) api.legacy("draw","credits") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","credits",x,y,right) end,
+    key=function(api,key) api.legacy("key","credits",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","credits") end end,
+    close=function(api) api.legacy("close","credits") end
+}

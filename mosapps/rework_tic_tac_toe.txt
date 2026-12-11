@@ -1,0 +1,9 @@
+--@author Maxwell the cat
+-- Optional MaxwellOS Rework app. Install into sf_filedata/mosapps.
+return {
+    id="rework_tic_tac_toe",
+    name="Tic Tac Toe",
+    site="Maxwell Hub",
+    route="tic_tac_toe",
+    draw=function(api) api.label(16,24,"Open this app in MaxwellOS Rework.") end
+}

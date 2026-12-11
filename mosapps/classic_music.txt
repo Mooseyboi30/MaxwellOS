@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_music",name="HL2 Music Player",legacyTab="music",width=512,height=512,
+    open=function(api) api.legacy("open","music") end,
+    draw=function(api) api.legacy("draw","music") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","music",x,y,right) end,
+    key=function(api,key) api.legacy("key","music",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","music") end end,
+    close=function(api) api.legacy("close","music") end
+}

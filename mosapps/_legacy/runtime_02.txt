@@ -1,0 +1,1388 @@
+            return size
+        end
+        bytes = bytes + 48 + #page.title + #page.face + #route + tableBytes(page.extensions)
+        for _, button in ipairs(page.buttons) do bytes = bytes + 8 + #button[5] + #button[6] end
+        for _, line in ipairs(page.lines) do bytes = bytes + #line + 1 end
+    end
+    if net.getBytesLeft() < bytes then
+        -- Return discovery even when the selected page must wait for more budget.
+        if not page then return end
+        page=nil
+        local directoryBytes=32
+        for i=1,count do directoryBytes=directoryBytes+4+#sites[i].name end
+        if net.getBytesLeft()<directoryBytes then return end
+    end
+    requestedWebsiteId = selected and id or 0
+    requestedWebsiteRoute = route
+    requestedWebsiteButtons = page and page.buttons
+    requestedWebsiteInputs = page and page.extensions.inputs
+    net.start("room_website_pages")
+    net.writeUInt(count, 6)
+    for i = 1, count do
+        net.writeUInt(sites[i].id, 16)
+        net.writeString(sites[i].name)
+    end
+    net.writeBool(page ~= nil)
+    if page then
+        net.writeUInt(id, 16)
+        net.writeString(page.title)
+        net.writeString(route)
+        net.writeUInt(page.mode, 2)
+        net.writeString(page.face)
+        net.writeUInt(page.size, 7)
+        net.writeUInt(page.weight, 10)
+        net.writeUInt(page.height, 10)
+        net.writeUInt(#page.buttons, 7)
+        for _, button in ipairs(page.buttons) do
+            for i = 1, 4 do net.writeUInt(button[i], 10) end
+            net.writeString(button[5])
+            net.writeString(button[6])
+        end
+        if page.mode == 1 then net.writeUInt(page.uptime, 32) end
+        if page.mode == 2 then
+            for i = 1, 3 do net.writeUInt(page.amounts[i], 31) end
+        end
+        net.writeUInt(#page.lines, 3)
+        for _, line in ipairs(page.lines) do net.writeString(line) end
+        net.writeTable(page.extensions)
+    end
+    net.send(ply)
+    return true
+end
+
+-- Queue discovery requests when the network is busy, then send their replies.
+local pendingWebsiteRequest
+net.receive("room_website_request",function(_,ply)
+    if ply~=owner() then return end
+    pendingWebsiteRequest={user=ply,id=net.readUInt(16),route=MAXWELLNET.route(net.readString())}
+end)
+hook.add("think","maxwellnet_discovery_reply",function()
+    local request=pendingWebsiteRequest
+    if not request or timer.curtime()<nextWebsiteRequest or net.getBytesLeft()<128 then return end
+    local ok,sent=pcall(websiteRequest,request.user,request.id,request.route)
+    if not ok then
+        if net.getBytesLeft()<256 then return end
+        net.start("room_website_error")
+        net.writeString("Website discovery failed: "..tostring(sent):sub(1,140))
+        net.send(request.user)
+        pendingWebsiteRequest=nil
+    elseif sent then pendingWebsiteRequest=nil end
+end)
+
+local nextWebsiteButton = 0
+net.receive("room_website_button", function(_, ply)
+    if ply ~= owner() or timer.curtime() < nextWebsiteButton then return end
+    local id = net.readUInt(16)
+    if id == 0 or id ~= requestedWebsiteId or not requestedWebsiteButtons then return end
+    local site = entity(id)
+    if not site or not site:isValid() or site:getClass() ~= "starfall_processor" then return end
+    nextWebsiteButton = timer.curtime() + 0.5
+    local action = net.readString()
+    local values = MAXWELLNET.values(net.readTable())
+    if #action > 40 or action == "" then return end
+    for _, button in ipairs(requestedWebsiteButtons) do
+        if button[6] == action then
+            local ok, replies = pcall(hook.runRemote, site, "starfall_website_button_v1", action, values, MAXWELLNET.capabilities, requestedWebsiteRoute)
+            local returned = ok and type(replies) == "table" and type(replies[1]) == "table" and replies[1][1]
+            MAXWELLNET.result(ply, id, not ok and {ok=false, message="Website action failed."} or returned)
+            return
+        end
+    end
+end)
+
+net.receive("room_website_input", function(_, ply)
+    if ply ~= owner() or timer.curtime() < nextWebsiteButton then return end
+    local id, fieldId, text = net.readUInt(16), net.readString(), net.readString()
+    if id ~= requestedWebsiteId or #text > 160 then return end
+    local site = entity(id)
+    if not site or not site:isValid() or site:getClass() ~= "starfall_processor" then return end
+    for _, field in ipairs(requestedWebsiteInputs or {}) do
+        if field[6] == fieldId then
+            nextWebsiteButton = timer.curtime() + 0.5
+            local ok, replies = pcall(hook.runRemote, site, "starfall_website_input_v1",
+                fieldId, MAXWELLNET.clean(text, field[7]), MAXWELLNET.capabilities, requestedWebsiteRoute)
+            local result = ok and type(replies) == "table" and type(replies[1]) == "table" and replies[1][1]
+            MAXWELLNET.result(ply, id, not ok and {ok=false, message="Website input failed."} or result)
+            return
+        end
+    end
+end)
+
+local nextWebsiteDonation = 0
+net.receive("room_website_donate", function(_, ply)
+    if ply ~= owner() or timer.curtime() < nextWebsiteDonation or net.getBytesLeft() < 192 then return end
+    nextWebsiteDonation = timer.curtime() + 1
+    local id, button = net.readUInt(16), net.readUInt(2)
+    local site = entity(id)
+    if not site or not site:isValid() or site:getClass() ~= "starfall_processor" or button == 0 then return end
+    local ok, results = pcall(hook.runRemote, site, "starfall_website_donation_v1", button)
+    local result = ok and type(results) == "table" and type(results[1]) == "table" and results[1][1]
+    net.start("room_website_donate_result")
+    net.writeUInt(id, 16)
+    net.writeString(type(result) == "string" and result:sub(1, 96) or "Donation site unavailable.")
+    net.send(ply)
+end)
+
+-- Pointer events are scoped to the owner and their currently selected website.
+local nextWebsitePointer = 0
+net.receive("room_website_pointer", function(_, ply)
+    if ply ~= owner() or timer.curtime() < nextWebsitePointer then return end
+    local id = net.readUInt(16)
+    local x, y = net.readUInt(10), net.readUInt(10)
+    local held, right = net.readBool(), net.readBool()
+    if id ~= requestedWebsiteId or x > 511 or y > 1023 then return end
+    local site = entity(id)
+    if not site or not site:isValid() or site:getClass() ~= "starfall_processor" then return end
+    -- Raw mouse state comes from the authenticated owner: control locking
+    -- suppresses game attack/use flags while the browser has focus.
+    nextWebsitePointer = timer.curtime() + 0.08
+    pcall(hook.runRemote, site, "starfall_website_pointer_v1", x, y, held, right, MAXWELLNET.capabilities, requestedWebsiteRoute)
+end)
+
+local nextWebsiteFrameRequest = 0
+local websiteFrameSound = {}
+net.receive("room_website_frame_request", function(_, ply)
+    if ply ~= owner() or timer.curtime() < nextWebsiteFrameRequest then return end
+    nextWebsiteFrameRequest = timer.curtime() + 0.2
+    local id = net.readUInt(16)
+    if id ~= requestedWebsiteId then return end
+    local processor = entity(id)
+    if not processor or not processor:isValid() or processor:getClass() ~= "starfall_processor" then return end
+    local ok, results = pcall(hook.runRemote, processor, "starfall_website_screen_v1", MAXWELLNET.capabilities, requestedWebsiteRoute)
+    local frame = ok and type(results) == "table" and type(results[1]) == "table" and results[1][1]
+    if not MAXWELLNET.validFrame(frame) then
+        MAXWELLNET.result(ply, id, {ok=false, message="Site returned an invalid frame or exceeded drawing limits."})
+        return
+    end
+    local commands, bytes = {}, 32
+    for _, command in ipairs(frame) do
+        if type(command) ~= "table" or (command[1] ~= "rect" and command[1] ~= "text") then return end
+        local copy = {command[1]}
+        for i = 2, 8 do
+            local number = command[i]
+            if type(number) ~= "number" or not (number >= 0 and number <= (i == 3 and 1023 or 512)) then return end
+            copy[i] = number
+        end
+        if command[1] == "text" then
+            if type(command[9]) ~= "string" or #command[9] > 512 then return end
+            copy[9] = command[9]
+        end
+        commands[#commands + 1] = copy
+        bytes = bytes + 16 + #(copy[9] or "")
+    end
+    if net.getBytesLeft() < bytes then return end
+    net.start("room_website_frame")
+    net.writeUInt(id, 16)
+    net.writeString(requestedWebsiteRoute)
+    net.writeUInt(#commands, 9)
+    for _, command in ipairs(commands) do
+        net.writeBool(command[1] == "text")
+        for i = 2, 5 do net.writeUInt(math.floor(command[i] + 0.5), 10) end
+        for i = 6, 8 do net.writeUInt(math.min(255, math.floor(command[i] + 0.5)), 8) end
+        if command[1] == "text" then net.writeString(command[9]) end
+    end
+    net.send(ply)
+    local cue, token = results[1][2], results[1][3]
+    local soundId = cue == "drop" and 1 or (cue == "win" and 5 or nil)
+    if soundId and type(token) == "string" and #token <= 48 and websiteFrameSound[id] ~= token
+        and net.getBytesLeft() >= 32 then
+        websiteFrameSound[id] = token
+        net.start("room_website_sound")
+        net.writeUInt(id, 16)
+        net.writeUInt(soundId, 3)
+        net.send(ply)
+    end
+end)
+
+local nextJoin = 0
+net.receive("room_join", function(_, ply)
+    if ply ~= owner() or not ready or net.getBytesLeft() < 128 then return end
+    local id, password, name = net.readUInt(16), net.readString(), net.readString()
+    local entry = available[id]
+    local now = timer.curtime()
+    local result = "Server unavailable. Choose another server."
+    if now < nextJoin then
+        result = "Wait a second before trying again."
+    elseif not server and entry and #password <= 64 then
+        nextJoin = now + 0.5
+        local reply
+        if #name <= 24 and name:match("^[A-Za-z0-9_-]+$") then
+            reply = request(entry.chip, "join", password, name)
+        else
+            reply = {"Invalid computer name."}
+        end
+        if reply and type(reply[1]) == "string" then
+            result = reply[1]:sub(1, 100)
+            if result == "ok" then
+                server = entry.chip
+                roomVersion = entry.version
+                roomNotice = ""
+            end
+        end
+    end
+    net.start("room_join_result")
+    net.writeString(result)
+    net.send(ply)
+    if result == "ok" then update() end
+end)
+
+local nextRename = 0
+net.receive("room_rename", function(_, ply)
+    if ply ~= owner() or not ready or not server or net.getBytesLeft() < 160 then return end
+    local now = timer.curtime()
+    if now < nextRename then return end
+    nextRename = now + 0.5
+    local name = net.readString()
+    local result = "Invalid computer name."
+    if #name <= 24 and name:match("^[A-Za-z0-9_-]+$") then
+        local reply = request(server, "rename", name)
+        result = reply and type(reply[1]) == "string" and reply[1]:sub(1, 96) or "This room could not rename your computer."
+    end
+    net.start("room_rename_result")
+    net.writeString(result)
+    net.writeString(result == "ok" and name or "")
+    net.send(ply)
+end)
+
+net.receive("room_leave", function(_, ply)
+    if ply ~= owner() or not ready or not server then return end
+    request(server, "leave")
+    clearRoom()
+end)
+
+local nextTyping = 0
+net.receive("room_typing", function(_, ply)
+    if ply ~= owner() or not server then return end
+    local active = net.readBool()
+    local now = timer.curtime()
+    if active and now < nextTyping then return end
+    nextTyping = active and now + 0.75 or 0
+    request(server, "typing", active)
+end)
+
+do
+    local nextPainting = 0
+    net.receive("room_painting", function(_, ply)
+        if ply ~= owner() or not ready or not server or timer.curtime() < nextPainting then return end
+        nextPainting = timer.curtime() + 1
+        local sending = net.readBool()
+        if net.getBytesLeft() < (sending and 128 or 2600) then return end
+        local reply = request(server, sending and "painting_post" or "painting_latest", sending and net.readString() or nil)
+        local message = reply and type(reply[1]) == "string" and reply[1] or "Painting sharing requires an updated room."
+        local pixels = reply and reply[2]
+        net.start("room_painting_result")
+        net.writeString(message:sub(1, 100))
+        net.writeString(type(pixels) == "string" and #pixels == 2500 and pixels or "")
+        net.writeString(channelName)
+        net.send(ply)
+    end)
+end
+
+net.receive("room_post", function(_, ply)
+    if ply ~= owner() or not ready then return end
+    local now = timer.curtime()
+    if now < nextPost then return end
+    nextPost = now + 0.25
+
+    local message = net.readString()
+    if net.getBytesLeft() < 128 then return end
+    local result
+    if message:lower():match("^%s*/pm%f[%s%z]") then
+        result = "Private messaging has been removed."
+    else
+        local reply = #message <= 160 and request(server, "post", message)
+        result = reply and tostring(reply[1]) or "Room unavailable. Try again."
+    end
+    net.start("room_result")
+    net.writeString(result)
+    net.send(ply)
+end)
+
+local function requestPaymentFrom(payer, amount)
+    local api = economy and economy.requestMoney and economy or (darkrp and darkrp.requestMoney and darkrp)
+    if not api then return "The in-game payment API is unavailable." end
+    local ok, result = pcall(function()
+        if api.canMakeMoneyRequest and not api.canMakeMoneyRequest(payer) then
+            return "A payment request is pending or on cooldown."
+        end
+        if api.canAfford and not api.canAfford(payer, amount) then return "You cannot afford this payment." end
+        api.requestMoney(payer, amount, "Chatroom payment", nil, nil, nil)
+        return "ok"
+    end)
+    return ok and result or "Payment prompt failed. Check Starfall permissions."
+end
+
+hook.add("remote", "chatroom_payment_request", function(sender, _, protocol, network, action, payer, amount)
+    if not room or sender ~= server or protocol ~= PROTOCOL or network ~= NETWORK
+        or action ~= "payment_receive_request" then return end
+    if type(payer) ~= "Player" or not payer:isValid() or payer == owner()
+        or type(amount) ~= "number" or amount < 1 or amount > 999999999 or amount % 1 ~= 0 then
+        return "Invalid payment request."
+    end
+    return requestPaymentFrom(payer, amount)
+end)
+
+local nextContractRequest=0
+net.receive("room_contracts",function(_,ply)
+    if ply~=owner() or not room or not server or net.getBytesLeft()<15000 or timer.curtime()<nextContractRequest then return end
+    nextContractRequest=timer.curtime()+0.2
+    local action,value=net.readString(),net.readTable()
+    if action~="contracts_list" and action~="contracts_post" and action~="contracts_accept" and action~="contracts_cancel" then return end
+    local reply=request(server,action,action=="contracts_post" and value or value.id)
+    net.start("room_contracts_state")
+    net.writeTable(reply and type(reply[1])=="table" and reply[1] or {notice="Contracts unavailable on this server."})
+    net.send(ply)
+end)
+
+local function paymentResult(ply, data)
+    net.start("room_payment_state")
+    net.writeTable(data)
+    net.send(ply)
+end
+
+net.receive("room_payment", function(_, ply)
+    if ply ~= owner() or not room or not server or net.getBytesLeft() < 256 then return end
+    local action, id, amount = net.readUInt(2), net.readUInt(32), net.readUInt(32)
+    if action == 3 then
+        paymentQuote = nil
+        return
+    end
+    if action == 0 then
+        local reply = request(server, "payment_list")
+        if not reply or type(reply[1]) ~= "table" then
+            paymentResult(ply, {notice = "This room server did not provide a payment list."})
+            return
+        end
+        local recipients = {}
+        local bytes = 128
+        for i = 1, math.min(#reply[1], 128) do
+            local entry = reply[1][i]
+            if type(entry) == "table" and type(entry.id) == "number"
+                and type(entry.name) == "string" and type(entry.playerName) == "string" then
+                recipients[#recipients + 1] = {
+                    id = entry.id, name = entry.name:sub(1, 24), playerName = entry.playerName:gsub("%c", " "):sub(1, 48)
+                }
+                local recipient = recipients[#recipients]
+                bytes = bytes + #recipient.name + #recipient.playerName + 64
+            end
+        end
+        if net.getBytesLeft() < bytes then
+            paymentResult(ply, {notice = "Connection busy. Press R to refresh."})
+            return
+        end
+        paymentResult(ply, {recipients = recipients})
+        return
+    end
+    if action == 1 then
+        paymentQuote = nil
+        if amount < 1 or amount > 999999999 then
+            paymentResult(ply, {notice = "Enter a positive whole-dollar amount."})
+            return
+        end
+        local reply = request(server, "payment_target", id)
+        local recipient = reply and reply[1]
+        if type(recipient) ~= "Player" or not recipient:isValid() or recipient == ply then
+            paymentResult(ply, {notice = "Recipient unavailable. Press R to refresh."})
+            return
+        end
+        paymentSequence = paymentSequence + 1
+        local name = recipient:getName():gsub("%c", " "):sub(1, 48)
+        paymentQuote = {token = paymentSequence, id = id, recipient = recipient, amount = amount,
+            expires = timer.curtime() + 20}
+        paymentResult(ply, {quote = {token = paymentSequence, name = name, amount = amount}})
+        return
+    end
+    if action ~= 2 then return end
+    local quote = paymentQuote
+    if not quote or quote.token ~= id then return end
+    paymentQuote = nil
+    if timer.curtime() >= quote.expires then
+        paymentResult(ply, {finished = true, notice = "Confirmation expired. Review the payment again."})
+        return
+    end
+    local reply = request(server, "payment_target", quote.id)
+    if not reply or reply[1] ~= quote.recipient or not quote.recipient:isValid() then
+        paymentResult(ply, {finished = true, notice = "Recipient unavailable. No payment was sent."})
+        return
+    end
+    local response = request(server, "payment_request", quote.id, quote.amount)
+    local result = response and response[1]
+    local notice = "The server did not respond to the payment request."
+    if result == "ok" then notice = "Payment prompt opened. Accept it in-game to pay."
+    elseif type(result) == "string" then notice = result end
+    paymentResult(ply, {finished = true, notice = notice})
+end)
+
+local function decodePrivateSnapshot(payload)
+    if type(payload) ~= "string" or payload:sub(1, 4) ~= "PM1\n" then return end
+    local lines = {}
+    local first = 5
+    while first <= #payload do
+        local stop = payload:find("\n", first, true)
+        lines[#lines + 1] = payload:sub(first, stop and stop - 1 or #payload)
+        if not stop then break end
+        first = stop + 1
+    end
+    local revision, count = tonumber(lines[1]), tonumber(lines[2])
+    if not revision or not count or count < 0 or count > #lines - 2 or count % 1 ~= 0 then return end
+    local snapshot = {revision = revision, recipients = {}, messages = {}}
+    for i = 3, count + 2 do
+        local line = lines[i]
+        local colon = line:find(":", 1, true)
+        local id = colon and tonumber(line:sub(1, colon - 1))
+        if not id then return end
+        snapshot.recipients[#snapshot.recipients + 1] = {id = id, name = line:sub(colon + 1)}
+    end
+    for i = count + 3, #lines do snapshot.messages[#snapshot.messages + 1] = lines[i] end
+    return snapshot
+end
+
+local function syncPrivate()
+    if not watchingPrivate or not room or net.getBytesLeft() < 256 then return end
+    local reply = request(server, "private_snapshot")
+    local snapshot = reply and decodePrivateSnapshot(reply[1])
+    if not snapshot then
+        local legacy = request(server, "private_state")
+        if legacy and type(legacy[1]) == "table" then snapshot = legacy[1] end
+    end
+    local signature = {"unavailable"}
+    local bytes = 128
+    if type(snapshot) == "table" then
+        signature = {tostring(snapshot.revision)}
+        for _, entry in ipairs(snapshot.recipients) do
+            signature[#signature + 1] = tostring(entry.id)
+            bytes = bytes + #entry.name + 32
+        end
+        for _, message in ipairs(snapshot.messages) do bytes = bytes + #message + 12 end
+    else
+        local version = tonumber(roomVersion)
+        snapshot = {notice = version and version < 19.3 and "This server predates private messaging."
+            or "No private inbox reply. Retrying..."}
+    end
+    signature = table.concat(signature, ",")
+    if signature == privateSignature or net.getBytesLeft() < bytes then return end
+    net.start("room_private_state")
+    net.writeTable(snapshot)
+    net.send(owner())
+    privateSignature = signature
+end
+
+net.receive("room_private_action", function(_, ply)
+    if ply ~= owner() or not room then return end
+    local command = net.readUInt(2)
+    if command == 0 then
+        watchingPrivate, privateSignature = false, nil
+    elseif command == 1 then
+        watchingPrivate, privateSignature = true, nil
+        syncPrivate()
+    elseif command == 2 and watchingPrivate and net.getBytesLeft() >= 256 then
+        local recipient, message = net.readUInt(32), net.readString()
+        local reply = #message <= 160 and request(server, "private_send", message, recipient)
+        net.start("room_private_result")
+        net.writeString(reply and tostring(reply[1]) or "Private message could not be sent.")
+        net.send(ply)
+        syncPrivate()
+    end
+end)
+timer.create("chatroom_private_poll", 0.75, 0, syncPrivate)
+
+net.receive("room_channel_action", function(_, ply)
+    if ply ~= owner() or not room or net.getBytesLeft() < 512 then return end
+    local id = net.readUInt(32)
+    if id == 0 then
+        local reply = request(server, "channel_directory") or request(server, "channel_list")
+        net.start("room_channel_list")
+        net.writeString(reply and type(reply[1]) == "string" and reply[1]:sub(1, 480) or "")
+        net.send(ply)
+    else
+        local reply = request(server, "channel_join", id)
+        local result = reply and reply[1] or "The server did not respond."
+        net.start("room_channel_result")
+        net.writeString(tostring(result):sub(1, 100))
+        net.send(ply)
+        if result == "ok" then update() end
+    end
+end)
+
+timer.create("chatroom_poll", 0.5, 0, update)
+
+local gameActions = {[2] = "game_create", [3] = "game_join", [4] = "game_move", [5] = "game_leave", [6] = "game_rematch"}
+net.receive("room_games_action", function(_, ply)
+    if ply ~= owner() or not room then return end
+    local command, value = net.readUInt(3), net.readUInt(32)
+    if command == 0 then
+        gameVisible = false
+        syncGames()
+    elseif command == 1 then
+        local variant = ({[1] = "chess", [2] = "battleship", [3] = "trail", [4] = "pong"})[value] or "tic"
+        if hasWatchedMatch and variant ~= watchedVariant then return end
+        watchingGames, gameVisible, gameRevision, gameNotice = true, true, -1, ""
+        gamePollStatus = ""
+        watchedVariant = variant
+        timer.create("chatroom_games_poll", variant == "pong" and 0.12 or 0.5, 0, syncGames)
+        syncGames()
+    elseif command == 7 and watchingGames and watchedVariant == "chess"
+        and gameRevision >= 0 and timer.curtime() >= nextChessHint and net.getBytesLeft() >= 256 then
+        nextChessHint = timer.curtime() + 0.1
+        local reply = request(server, "game_hint", value, "chess")
+        if not reply or type(reply[3]) ~= "table" then return end
+        net.start("room_chess_hints")
+        net.writeTable({id = reply[1], board = reply[2], from = value, hints = reply[3]})
+        net.send(ply)
+    elseif watchingGames and gameActions[command] and timer.curtime() >= nextGameAction then
+        if watchedVariant ~= "tic" and (gameRevision < 0 or gamePollStatus ~= "") then
+            syncGames()
+            return
+        end
+        nextGameAction = timer.curtime() + (watchedVariant == "pong" and 0.05 or 0.15)
+        local reply = request(server, gameActions[command], value, watchedVariant)
+        if reply and reply[1] == "ok" and (command == 2 or command == 3) then hasWatchedMatch = true end
+        if reply and type(reply[1]) == "string" and reply[1] ~= "ok" then
+            gameNotice = reply[1]:sub(1, 100)
+        end
+        syncGames()
+    end
+end)
+return
+end
+
+local isOwner = player() == owner()
+
+local updates = {latest = nil}
+
+function updates.check()
+    if not isOwner or not http or not http.get then return end
+    if http.canRequest and not http.canRequest() then return end
+    local url = "https://raw.githubusercontent.com/Mooseyboi30/MaxwellOS/main/starfall_chatroom_computer.txt"
+    pcall(http.get, url, function(body, _, _, code)
+        if code ~= 200 or type(body) ~= "string" then return end
+        local version = body:sub(1, 1024):match('CHIP_VERSION = "(%d%d?%d?%.%d)"')
+        if version then
+            updates.latest = tonumber(version) > tonumber(CHIP_VERSION) and version or nil
+        end
+    end)
+end
+
+if isOwner then
+    timer.simple(2, updates.check)
+    timer.create("maxwellos_update_check", 60, 0, updates.check)
+    hook.add("permissionrequest", "maxwellos_update_check", updates.check)
+end
+
+local PHONE = {open = false, unread = 0, alertUntil = 0, lockNotice = "", lockNoticeUntil = 0}
+local room = ""
+local roomVersion = ""
+local channelName = "General"
+local showChannels = false
+local calculator = {entry = "", result = false}
+local CALCULATOR_KEYS = {
+    "sin", "cos", "tan", "sqrt", "x^2", "log",
+    "7", "8", "9", "/", "^", "ln",
+    "4", "5", "6", "*", "%", "pi",
+    "1", "2", "3", "-", "+/-", "e",
+    "0", ".", "=", "+", "Angle", "1/x"
+}
+local channelNames, selectedChannel = {}, 1
+local channelIds = {}
+local channelStatus = ""
+local channelWaiting
+local lastSequence
+local computerName = ""
+local nameDraft = ""
+local showChatHUD = false
+local showPayments = false
+local showPrivate = false
+local privateRecipients, privateRows = {}, {}
+local privateSelection, privateScroll = 0, 0
+local privateDraft, privateStatus = "", ""
+local privateWaiting
+local paymentRecipients = {}
+local paymentSelection = 1
+local paymentAmount = ""
+local paymentStatus = ""
+local paymentReview
+local paymentWaiting
+local gameTab = "menu"
+local poweredOn = true
+local startupUntil = 0
+local lastApp = false
+local selectedGame = 1
+local websitePages, selectedWebsite = {}, 1
+local websiteLoaded = false
+local websiteFrame, websiteFrameSite
+local startWebsitePolling
+local websiteControls = {message = ""}
+websiteControls.history, websiteControls.bookmarks, websiteControls.drafts = {}, {}, {}
+websiteControls.bookmarkSelection = 1
+
+function websiteControls.values(page)
+    local key = page.id .. ":" .. (page.route or "home")
+    local values = websiteControls.drafts[key]
+    if not values then
+        local count = 0
+        for _ in pairs(websiteControls.drafts) do count = count + 1 end
+        if count >= 32 then websiteControls.drafts = {} end
+        values = {}
+        websiteControls.drafts[key] = values
+    end
+    for _, field in ipairs((page.extensions or {}).inputs or {}) do
+        if values[field[6]] == nil then values[field[6]] = field[8]:sub(1, field[7]) end
+    end
+    return values
+end
+
+function websiteControls.loadBookmarks()
+    if websiteControls.bookmarksLoaded or not isOwner or not file or not file.exists then return end
+    if timer.curtime() < (websiteControls.nextBookmarkLoad or 0) then return end
+    websiteControls.nextBookmarkLoad = timer.curtime() + 3
+    local ok, exists = pcall(file.exists, "maxwellnet_bookmarks.json")
+    if not ok then return end
+    local bookmarks = {}
+    if exists then
+        local read, data = pcall(file.read, "maxwellnet_bookmarks.json")
+        local decoded, value = false, nil
+        if read and type(data) == "string" and #data <= 16000 then decoded, value = pcall(json.decode, data) end
+        if not decoded or type(value) ~= "table" then
+            websiteControls.message = "Bookmarks could not be loaded."
+            return
+        end
+        for i = 1, math.min(#value, 32) do
+            local entry = value[i]
+            if type(entry) == "table" and type(entry.name) == "string" then
+                bookmarks[#bookmarks+1] = {id=tonumber(entry.id), name=entry.name:sub(1,32), route=MAXWELLNET.route(entry.route)}
+            end
+        end
+    end
+    websiteControls.bookmarks, websiteControls.bookmarksLoaded = bookmarks, true
+end
+
+function websiteControls.go(name, route, remember, targetId)
+    local current = websitePages[selectedWebsite]
+    route = MAXWELLNET.route(route)
+    local preferred = targetId or (current and current.name == name and current.id)
+    local found = false
+    for _, page in ipairs(websitePages) do
+        if page.name == name and page.id == preferred then found = true; break end
+    end
+    if not found then preferred = nil end
+    for index, page in ipairs(websitePages) do
+        if page.name == name and (not preferred or page.id == preferred) then
+            if remember ~= false and current and (current.id ~= page.id or (current.route or "home") ~= route) then
+                local history = websiteControls.history
+                history[#history+1] = {id=current.id, name=current.name, route=current.route or "home"}
+                if #history > 32 then table.remove(history, 1) end
+            end
+            selectedWebsite = index
+            page.route, page.title, page.extensions = route, nil, nil
+            page.loadedAt, page.frameAt = timer.curtime(), nil
+            websiteFrame, websiteFrameSite = nil, nil
+            websiteControls.focus, websiteControls.showBookmarks, websiteControls.waitUntil = nil, false, nil
+            websiteControls.message = ""
+            websiteControls.resultStatus = nil
+            return true
+        end
+    end
+    websiteControls.message = "Linked site is unavailable. Refresh discovery and try again."
+    return false
+end
+
+function websiteControls.retry()
+    local page=websitePages[selectedWebsite]
+    if page then websiteControls.go(page.name,page.route,false,page.id) end
+    websiteControls.startedAt=timer.curtime()
+    websiteControls.message=""
+    websiteControls.discoveryError=false
+    if net.getBytesLeft()<128 then websiteControls.message="Connection busy. Try Retry shortly."; return end
+    net.start("room_website_request")
+    net.writeUInt(page and page.id or 0,16)
+    net.writeString(page and page.route or "home")
+    net.send()
+end
+
+function websiteControls.back()
+    local history = websiteControls.history
+    local previous = history[#history]
+    if previous and websiteControls.go(previous.name, previous.route, false, previous.id) then table.remove(history) end
+end
+
+function websiteControls.bookmark()
+    websiteControls.loadBookmarks()
+    if not websiteControls.bookmarksLoaded then websiteControls.message="Grant file access to save bookmarks."; return end
+    local page = websitePages[selectedWebsite]
+    if not page then return end
+    local bookmarks, match = websiteControls.bookmarks, nil
+    for i, entry in ipairs(bookmarks) do
+        if entry.name == page.name and entry.route == (page.route or "home") then match=i; break end
+    end
+    local updated = {}
+    for i, entry in ipairs(bookmarks) do if i ~= match then updated[#updated+1] = entry end end
+    if not match then
+        if #updated >= 32 then websiteControls.message="Bookmark limit reached (32)."; return end
+        updated[#updated+1] = {id=page.id, name=page.name, route=page.route or "home"}
+    end
+    local ok = pcall(file.write, "maxwellnet_bookmarks.json", json.encode(updated))
+    if ok then
+        websiteControls.bookmarks = updated
+        websiteControls.message = match and "Bookmark removed." or "Bookmark saved."
+    else websiteControls.message = "Bookmark save failed. Check file permission." end
+end
+
+function websiteControls.submit(page, field)
+    local value = websiteControls.values(page)[field[6]] or ""
+    if net.getBytesLeft() < 256 then websiteControls.message="Connection busy. Try again."; return end
+    net.start("room_website_input")
+    net.writeUInt(page.id, 16)
+    net.writeString(field[6])
+    net.writeString(value)
+    net.send()
+    websiteControls.message = "Submitting..."
+    websiteControls.waitUntil = timer.curtime() + 4
+end
+
+function websiteControls.key(key, enter, character)
+    local page = websitePages[selectedWebsite]
+    if websiteControls.showBookmarks then
+        if key == 17 then websiteControls.bookmarkSelection=math.max(1,websiteControls.bookmarkSelection-1)
+        elseif key == 18 then websiteControls.bookmarkSelection=math.min(#websiteControls.bookmarks,websiteControls.bookmarkSelection+1)
+        elseif enter then
+            local entry=websiteControls.bookmarks[websiteControls.bookmarkSelection]
+            if entry then websiteControls.go(entry.name,entry.route,true,entry.id) end
+        elseif key == 8 or key == 127 or key == 107 or key == 27 then websiteControls.showBookmarks=false end
+        return true
+    end
+    if page and page.extensions then
+        local fields = page.extensions.inputs
+        if (key == 9 or (key == 105 and not websiteControls.focus)) and #fields > 0 then
+            local selected = 0
+            for i, field in ipairs(fields) do if field[6]==websiteControls.focus then selected=i end end
+            local field=fields[selected % #fields + 1]
+            websiteControls.focus=field[6]
+            page.scroll=math.max(0,math.min(page.height-512,field[2]-24))
+            return true
+        end
+        for _, field in ipairs(fields) do
+            if field[6] == websiteControls.focus then
+                local values = websiteControls.values(page)
+                if key == 27 then websiteControls.focus=nil
+                elseif enter then websiteControls.submit(page,field)
+                elseif key == 8 or key == 127 then values[field[6]]=values[field[6]]:sub(1,-2)
+                elseif character and #values[field[6]] + #character <= field[7] then
+                    values[field[6]]=values[field[6]]..character
+                end
+                return true
+            end
+        end
+    end
+    if key==98 or key==66 then websiteControls.bookmark()
+    elseif key==104 or key==72 then websiteControls.back()
+    elseif key==107 or key==75 then
+        websiteControls.loadBookmarks()
+        websiteControls.showBookmarks=true
+    elseif key==114 or key==82 then websiteControls.retry()
+    else return false end
+    return true
+end
+
+net.receive("room_website_result", function()
+    local result = net.readTable()
+    local page = websitePages[selectedWebsite]
+    if (gameTab ~= "website" and not (PHONE.tools and PHONE.tools.webVisible())) or not page or page.id ~= result.id or (page.route or "home") ~= result.route then return end
+    websiteControls.waitUntil = nil
+    websiteControls.resultStatus = result.status
+    websiteControls.message = result.message or ""
+    if result.navigate and result.navigate ~= "" then
+        websiteControls.go(result.navigate,result.nextRoute)
+    elseif result.nextRoute then
+        websiteControls.go(page.name,result.nextRoute)
+    end
+end)
+
+
+function websiteControls.scroll(delta)
+    local page = websitePages[selectedWebsite]
+    if not page or not page.height then return end
+    page.scroll = math.max(0, math.min(page.height - 512, (page.scroll or 0) + delta))
+    websiteControls.message = ""
+end
+
+function websiteControls.activateButton(x, y)
+    local page = websitePages[selectedWebsite]
+    if not page or not page.buttons or not websiteFrame or websiteFrameSite ~= page.id then return end
+    if x and y then
+        local extensions = page.extensions or {inputs={}, links={}}
+        for _, kind in ipairs({"inputs", "links"}) do
+            for _, item in ipairs(extensions[kind]) do
+                local top = item[2] - (page.scroll or 0)
+                if x >= item[1] and x < item[1]+item[3] and y >= top and y < top+item[4] then
+                    if kind == "inputs" then websiteControls.focus=item[6]
+                    else websiteControls.go(item[6] ~= "" and item[6] or page.name,item[7]) end
+                    return
+                end
+            end
+        end
+        websiteControls.focus = nil
+    end
+    for _, button in ipairs(page.buttons) do
+        local top = button[2] - (page.scroll or 0)
+        local inside = x and x >= button[1] and x < button[1] + button[3]
+            and y >= 0 and y < 512 and y >= top and y < top + button[4]
+        if inside or (not x and top >= 0 and top + button[4] <= 512) then
+            if button[6] == "" then
+                websiteControls.message = button[5]
+            elseif net.getBytesLeft() >= 2400 then
+                net.start("room_website_button")
+                net.writeUInt(page.id, 16)
+                net.writeString(button[6])
+                net.writeTable(websiteControls.values(page))
+                net.send()
+                websiteControls.waitUntil = timer.curtime() + 4
+                websiteControls.message = "Waiting for website..."
+            end
+            return
+        end
+    end
+end
+
+local function requestWebsiteDonation(slot)
+    local page = websitePages[selectedWebsite]
+    if not page or not page.donation or (page.amounts[slot] or 0) == 0 then return end
+    if net.getBytesLeft() < 32 then
+        websiteControls.message = "Connection busy. Try again shortly."
+        return
+    end
+    net.start("room_website_donate")
+    net.writeUInt(page.id, 16)
+    net.writeUInt(slot, 2)
+    net.send()
+end
+
+local function stepWebsite(delta)
+    if #websitePages < 2 then return end
+    local index = (selectedWebsite - 1 + delta) % #websitePages + 1
+    local page = websitePages[index]
+    websiteControls.go(page.name, page.route or "home", true, page.id)
+end
+local menuOptions = {
+    {tab = "music", name = "HL2 Music Player", detail = "Play Half-Life 2 tracks"},
+    {tab = "chatrooms", name = "Chatrooms", detail = "Find and join a room"},
+    {tab = "website", name = "Website Viewer", detail = "Browse Starfall sites"},
+    {tab = "calculator", name = "Calculator", detail = "Basic arithmetic"},
+    {tab = "hud", name = "HUD", detail = "Toggle the chat overlay"},
+    {tab = "payments", name = "Payments", detail = "Send in-game money", needsRoom = true},
+    {tab = "contracts", name = "Contracts", detail = "Player bounties", needsRoom = true},
+    {tab = "changelog", name = "Changelog", detail = "Browse release history"},
+    {tab = "paint", name = "Paint", detail = "50 x 50 pixel canvas"},
+    {tab = "files", name = "Files", detail = "Read and edit text files"},
+    {tab = "maker", name = "Website Maker", detail = "Build and export sites"},
+    {tab = "pong", name = "Pong", detail = "Two players in this room"},
+    {tab = "squadron", name = "Star Squadron", detail = "Solo arcade shooter"},
+    {tab = "tic", name = "Tic-Tac-Toe", detail = "Two players in this chatroom"},
+    {tab = "mines", name = "Minesweeper", detail = "Solo puzzles with No Guess"},
+    {tab = "chess", name = "Chess", detail = "Two players in this chatroom"},
+    {tab = "battleship", name = "Battleship", detail = "Two players  |  10 x 10 grids"},
+    {tab = "trail", name = "Oregon Trail", detail = "Expedition for up to four"},
+    {tab="manager",name="App Manager",detail="Manage apps and companions"},
+    {tab="notifications",name="Notifications",detail="Alerts and Do Not Disturb"},
+    {tab="profile",name="Profile Transfer",detail="Export and import your saves"},
+    {tab="dashboard",name="Wire Dashboard",detail="Read inputs and set controls"},
+    {tab="windows",name="Windows",detail="Two live app windows"},
+    {tab = "settings", name = "Settings", detail = "Colors and computer name"},
+    {tab = "credits", name = "Credits", detail = "Project contributors and links"}
+}
+
+local LAUNCHER_TOP, TILE_WIDTH, TILE_HEIGHT = 38, 76, 60
+PHONE.desktopColumns, PHONE.desktopRows = 6, 7
+PHONE.desktopFont=render.createFont("Roboto",12,500)
+
+function PHONE.desktopScroll(delta, follow)
+    local columns,rows=PHONE.desktopColumns,PHONE.desktopRows
+    local top=PHONE.desktopTop or 0
+    local maxTop=math.max(0,math.ceil(#menuOptions/rows)-columns)
+    if follow then
+        local column=math.floor((math.max(1,selectedGame)-1)/rows)
+        top=math.max(column-columns+1,math.min(top,column))
+    else top=top+delta end
+    PHONE.desktopTop=math.max(0,math.min(maxTop,top))
+end
+
+local trailChoice = 1
+local MULTIPLAYER_TABS = {tic = 0, chess = 1, battleship = 2, trail = 3, pong = 4}
+local battleshipCursor = 1
+local battleshipVertical = false
+local chessCursor, chessFrom, chessPromotion = 61, nil, false
+local chessHints = {}
+local chessMoveScroll = 0
+local CHESS_MOVE_ROWS = 15
+local MINE_SIDE = 8
+local MINE_CELLS = MINE_SIDE * MINE_SIDE
+local MINE_DIFFICULTIES = {{name = "Easy", count = 8}, {name = "Standard", count = 10}, {name = "Hard", count = 16}}
+local mineDifficulty = 2
+local mineNoGuess = false
+local minefield
+local mineSearch
+local matches = {}
+local currentGame
+local gameWatchTab, gameEntryUntil
+local selectedMatch = 1
+local gameStatus = ""
+local activeAlert
+local alertUntil = 0
+local rows = {}
+local keyboardActive = false
+local draft = ""
+local status = ""
+local waitingUntil
+local directory = {}
+local directoryReceived = false
+local directoryDetail = ""
+local selected = 1
+local changelogPage = 1
+local renderedChangelogPage
+local changelogRows = {}
+local PICKER_ROWS = 6
+local joining
+local versionWarning
+local password = ""
+local joinUntil
+local scroll = 0
+local ROWS_VISIBLE = 13
+local COMPOSER_ROWS = 5
+local lastPrompt
+local promptRows = {}
+local font = render.createFont("Courier New", 17, 500)
+local titleFont = render.createFont("Roboto", 30, 700)
+local smallFont = render.createFont("Roboto", 16, 500)
+local emojiFont = render.createFont("Segoe UI Emoji", 18, 500)
+local background = Color(13, 20, 30)
+local panel = Color(23, 34, 48)
+local ink = Color(236, 244, 252)
+local muted = Color(155, 176, 198)
+local accent = Color(102, 222, 189)
+local alertColor = Color(255, 193, 130)
+local AUDIO = {
+    key = {"buttons/button15.wav", 0.22},
+    enter = {"buttons/button14.wav", 0.38},
+    game = {"buttons/lightswitch2.wav", 0.26},
+    chess = {"physics/wood/wood_box_impact_soft1.wav", 0.5},
+    tic = {"buttons/button9.wav", 0.48},
+    splash = {"ambient/water/water_splash1.wav", 0.58},
+    explosion = {"ambient/explosions/explode_4.wav", 0.55},
+    mention = {"buttons/button17.wav", 0.55}
+}
+
+local function playChatSound(cue)
+    if not isOwner then return end
+    if PHONE.tools and PHONE.tools.dnd() and cue=="mention" then return end
+    local audio = AUDIO[cue]
+    pcall(function()
+        if sound and sound.emitSound then
+            sound.emitSound(audio[1], eyePos(), 65, 100, audio[2])
+        else
+            player():emitSound(audio[1], 65, 100, audio[2])
+        end
+    end)
+end
+
+local function isMentionNameByte(byte)
+    return byte and ((byte >= 97 and byte <= 122) or (byte >= 48 and byte <= 57) or byte == 45 or byte == 95)
+end
+
+local function messageMentions(message, name)
+    if name == "" then return false end
+    local colon = message:find(": ", 1, true)
+    if not colon then return false end
+    local body = message:sub(colon + 2):lower()
+    local wanted = name:lower()
+    local from = 1
+    while true do
+        local at = body:find("@", from, true)
+        if not at then return false end
+        if (at == 1 or not isMentionNameByte(body:byte(at - 1)))
+            and body:sub(at + 1, at + #wanted) == wanted
+            and not isMentionNameByte(body:byte(at + #wanted + 1)) then
+            return true
+        end
+        from = at + 1
+    end
+end
+local themes = {
+    defaultInk = ink, defaultMuted = muted, defaultAlert = alertColor, startupDuration = 1.1,
+    {name = "Red", background = Color(34, 17, 22), panel = Color(57, 28, 37), accent = Color(255, 143, 151)},
+    {name = "Orange", background = Color(34, 22, 15), panel = Color(61, 37, 24), accent = Color(255, 167, 106)},
+    {name = "Yellow", background = Color(30, 26, 14), panel = Color(52, 46, 23), accent = Color(255, 225, 112)},
+    {name = "Green", background = Color(15, 27, 22), panel = Color(26, 47, 36), accent = Color(155, 231, 139)},
+    {name = "Blue", background = Color(15, 24, 37), panel = Color(26, 43, 65), accent = Color(137, 200, 255)},
+    {name = "Indigo", background = Color(22, 21, 39), panel = Color(37, 35, 66), accent = Color(172, 174, 255)},
+    {name = "Violet", background = Color(29, 19, 36), panel = Color(52, 33, 63), accent = Color(222, 164, 255)},
+    {name = "Black", background = Color(6, 6, 7), panel = Color(25, 25, 28), accent = Color(230, 231, 235)},
+    {name = "White", background = Color(251, 251, 252), panel = Color(228, 231, 236), accent = Color(45, 56, 77),
+        ink = Color(22, 26, 32), muted = Color(68, 76, 91), alert = Color(154, 58, 22)}
+}
+for _, shade in ipairs({
+    {"Rose", 245, 115, 144}, {"Peach", 247, 181, 98}, {"Lime", 184, 216, 80},
+    {"Mint", 154, 229, 204}, {"Teal", 42, 177, 152}, {"Cyan", 66, 196, 223},
+    {"Sky", 166, 218, 255}, {"Periwinkle", 124, 108, 214}, {"Orchid", 203, 114, 218},
+    {"Lavender", 232, 182, 244}, {"Mocha", 170, 125, 100}, {"Slate", 151, 151, 163}
+}) do
+    local name, r, g, b = unpack(shade)
+    themes[#themes + 1] = {name = name, accent = Color(r, g, b),
+        background = Color(math.floor(r * 0.13), math.floor(g * 0.13), math.floor(b * 0.13)),
+        panel = Color(math.floor(r * 0.23), math.floor(g * 0.23), math.floor(b * 0.23))}
+end
+
+local settings = {theme = 1, themeTop = 1, page = "color", name = "", message = ""}
+local themeConfigured = false
+local THEME_TOP = 100
+local THEME_STEP = 34
+local THEME_HEIGHT = 30
+
+function settings.saveProfile()
+    if not isOwner or not file or not file.write then return end
+    local ok = pcall(file.write, "maxwellos_profile.txt", settings.theme .. "\n" .. computerName)
+    settings.storageError = not ok
+end
+
+function themes.move(delta)
+    settings.theme = math.max(1, math.min(#themes, settings.theme + delta))
+    settings.themeTop = math.max(settings.theme - 8, math.min(settings.themeTop, settings.theme))
+end
+
+local function applyTheme()
+    local theme = themes[settings.theme]
+    background, panel, accent = theme.background, theme.panel, theme.accent
+    ink, muted, alertColor = theme.ink or themes.defaultInk, theme.muted or themes.defaultMuted, theme.alert or themes.defaultAlert
+    themeConfigured = true
+    settings.saveProfile()
+end
+
+if isOwner and file and file.read then
+    local ok, data = pcall(file.read, "maxwellos_profile.txt")
+    if ok and type(data) == "string" and #data <= 28 then
+        local theme, name = data:match("^(%d%d?)\n([A-Za-z0-9_-]*)$")
+        theme = tonumber(theme)
+        if theme and themes[theme] and #name <= 24 then
+            settings.theme, computerName = theme, name
+            themes.move(0)
+            applyTheme()
+        end
+    end
+end
+function themes.selectAt(y, x)
+    if x and x >= 444 and y >= 419 and y < 466 then
+        themes.move(9)
+    elseif x and x >= 392 and y >= 419 and y < 466 then
+        themes.move(-9)
+    elseif y >= THEME_TOP and y < THEME_TOP + 9 * THEME_STEP then
+        local offset = y - THEME_TOP
+        if offset % THEME_STEP < THEME_HEIGHT then
+            settings.theme = math.min(#themes, settings.themeTop + math.floor(offset / THEME_STEP))
+        end
+    elseif y >= 419 and y < 466 then
+        applyTheme()
+    end
+end
+
+function settings.selectPage(page)
+    if settings.page == page then return end
+    settings.page = page
+    if page == "name" then settings.name = computerName end
+    if page == "wallpaper" then PHONE.wallpaper.scan() end
+end
+
+function settings.saveName()
+    if settings.waiting then return end
+    local name = settings.name
+    if #name < 1 or #name > 24 or not name:match("^[A-Za-z0-9_-]+$") then
+        settings.message = "Use 1-24 letters, numbers, hyphens or underscores."
+    elseif name == computerName then
+        settings.message = "Name saved."
+    elseif room == "" then
+        computerName, settings.message = name, "Name saved."
+        settings.saveProfile()
+    elseif net.getBytesLeft() < 64 then
+        settings.message = "Connection busy. Try again shortly."
+    else
+        settings.waiting = timer.curtime() + 5
+        settings.message = "Saving name..."
+        net.start("room_rename")
+        net.writeString(name)
+        net.send()
+    end
+end
+
+local function wrapText(value, width, face)
+    render.setFont(face)
+    local lines, starts = {}, {}
+    for offset in value:gmatch("()[^\128-\191][\128-\191]*") do
+        starts[#starts + 1] = offset
+    end
+    local count = #starts
+    starts[count + 1] = #value + 1
+    local first = 1
+    while first <= count do
+        local low, high = first, count
+        while low <= high do
+            local middle = math.floor((low + high) / 2)
+            local candidate = value:sub(starts[first], starts[middle + 1] - 1)
+            if render.getTextSize(candidate) <= width then
+                low = middle + 1
+            else
+                high = middle - 1
+            end
+        end
+        local last = math.max(first, high)
+        if last < count then
+            for i = last, first + 1, -1 do
+                if value:sub(starts[i], starts[i]) == " " then
+                    last = i
+                    break
+                end
+            end
+        end
+        lines[#lines + 1] = value:sub(starts[first], starts[last + 1] - 1)
+        first = last + 1
+    end
+    return lines
+end
+
+local function label(x, y, value, color, face)
+    render.setFont(face or font)
+    render.setColor(color)
+    render.drawText(x, y, value)
+end
+
+
+PHONE.wallpaper = {files={{name="Default",path=""}},selected=1,path="",notice="",restored=false,nextRestore=0}
+
+function PHONE.wallpaper.allowed(path)
+    if path=="" then return true end
+    if type(path)~="string" or path:sub(1,14)~="moswallpapers/" then return false end
+    local name=path:sub(15)
+    if name=="" or name:find("/",1,true) or name:find(string.char(92),1,true) then return false end
+    local ext=name:lower():sub(-4)
+    return ext==".png" or ext==".jpg"
+end
+
+function PHONE.wallpaper.scan()
+    local app=PHONE.wallpaper
+    local ok,names=pcall(function()
+        file.createDir("moswallpapers")
+        return file.find("moswallpapers/*","nameasc")
+    end)
+    if not ok or type(names)~="table" then app.notice="Grant file access, then press R to rescan."; return end
+    app.files={{name="Default",path=""}}
+    app.selected=1
+    for _,name in ipairs(names) do
+        local path="moswallpapers/"..name
+        if app.allowed(path) and #app.files<65 then
+            app.files[#app.files+1]={name=name,path=path}
+            if path==app.path then app.selected=#app.files end
+        end
+    end
+    app.notice=#app.files==1 and "Add PNG or JPG images to data/sf_filedata/moswallpapers." or "Select an image, then press Enter to apply."
+end
+
+function PHONE.wallpaper.load(path)
+    local app=PHONE.wallpaper
+    if not app.allowed(path) then app.notice="Invalid wallpaper filename."; return false end
+    if path=="" then app.image,app.path,app.notice=nil,"","Default wallpaper applied."; return true end
+    if not material or not material.createFromImage then app.notice="Local image loading is unavailable in this runtime."; return false end
+    local ok,image=pcall(material.createFromImage,"data/sf_filedata/"..path,"smooth noclamp")
+    if not ok or not image then app.notice="Image failed to load. Check the file and image permission."; return false end
+    local measured,width,height=pcall(function() return image:getWidth(),image:getHeight() end)
+    if not measured or not width or not height or width<=0 or height<=0 then
+        app.notice="Wallpaper dimensions could not be read."
+        return false
+    end
+    app.image,app.width,app.height,app.path=image,width,height,path
+    app.notice="Wallpaper applied."
+    return true
+end
+
+function PHONE.wallpaper.restore()
+    local app=PHONE.wallpaper
+    if app.restored or not isOwner or timer.curtime()<app.nextRestore then return end
+    app.nextRestore=timer.curtime()+5
+    local ok,path=pcall(function()
+        if file.exists("maxwellos_wallpaper.txt") then return file.read("maxwellos_wallpaper.txt") end
+        return ""
+    end)
+    if not ok or type(path)~="string" then return end
+    if not app.allowed(path) then app.restored=true; app.notice="Saved wallpaper path is invalid."; return end
+    if app.load(path) then app.restored=true end
+end
+
+function PHONE.wallpaper.apply()
+    local app=PHONE.wallpaper
+    local entry=app.files[app.selected]
+    if not entry or not app.load(entry.path) then return end
+    app.restored=true
+    local ok=pcall(file.write,"maxwellos_wallpaper.txt",entry.path)
+    if not ok then app.notice="Applied for this session. File access is needed to save the selection." end
+end
+
+function PHONE.wallpaper.drawImage(x,y,w,h)
+    local app=PHONE.wallpaper
+    if not app.image then return false end
+    local u0,v0,u1,v1=0,0,1,1
+    local imageRatio,boxRatio=app.width/app.height,w/h
+    if imageRatio>boxRatio then
+        local portion=boxRatio/imageRatio
+        u0,u1=(1-portion)/2,(1+portion)/2
+    else
+        local portion=imageRatio/boxRatio
+        v0,v1=(1-portion)/2,(1+portion)/2
+    end
+    render.setColor(Color(255,255,255))
+    render.setMaterial(app.image)
+    if render.drawTexturedRectUV then render.drawTexturedRectUV(x,y,w,h,u0,v0,u1,v1)
+    else render.drawTexturedRect(x,y,w,h) end
+    render.setMaterial()
+    return true
+end
+
+function PHONE.wallpaper.key(key,enter)
+    local app=PHONE.wallpaper
+    if key==17 then app.selected=math.max(1,app.selected-1)
+    elseif key==18 then app.selected=math.min(#app.files,app.selected+1)
+    elseif key==151 then app.selected=math.max(1,app.selected-8)
+    elseif key==152 then app.selected=math.min(#app.files,app.selected+8)
+    elseif key==114 or key==82 then app.scan()
+    elseif enter then app.apply() end
+end
+
+function PHONE.wallpaper.click(x,y)
+    local app=PHONE.wallpaper
+    if y>=402 and y<440 then
+        if x<250 then app.apply() else app.scan() end
+    elseif x>=22 and x<250 and y>=135 and y<375 then
+        local first=math.max(1,app.selected-9)
+        local index=first+math.floor((y-135)/24)
+        if app.files[index] then app.selected=index end
+    end
+end
+
+function PHONE.wallpaper.drawSettings()
+    local app=PHONE.wallpaper
+    label(22,108,"Wallpapers",accent,smallFont)
+    local first=math.max(1,app.selected-9)
+    for index=first,math.min(#app.files,first+9) do
+        local text=app.files[index].name
+        label(22,139+(index-first)*24,(index==app.selected and "> " or "")..text:sub(1,25),
+            index==app.selected and accent or ink,smallFont)
+    end
+    render.setColor(panel)
+    render.drawRect(268,135,220,220)
+    app.drawImage(268,135,220,220)
+    label(270,365,"Current wallpaper",muted,smallFont)
+    render.setColor(panel)
+    render.drawRect(22,402,216,36)
+    render.drawRect(266,402,222,36)
+    label(38,411,"Apply",accent,smallFont)
+    label(282,411,"Rescan",accent,smallFont)
+    local lines=wrapText(app.notice,464,smallFont)
+    for i=1,math.min(2,#lines) do label(22,449+(i-1)*19,lines[i],muted,smallFont) end
+    label(22,489,"Up/Down selects | Enter applies | R rescans",muted,smallFont)
+end
+
+PHONE.appHost = {
+    folders = {"data/sf_filedata/mosapps", "data/starfall/MaxwellOS/mosapps", "data/starfall/mosapps"},
+    installed = {}, active = nil, nextScan = 0, notice = "", startOpen = false, scanned = false
+}
+
+function PHONE.appHost.list(path)
+    local prefix="data/sf_filedata/"
+    if path:sub(1,#prefix)~=prefix then
+        assert(file.findInGame,"Game-file scanning is unavailable")
+        return file.findInGame(path,"nameasc")
+    end
+    local ok,files,folders=pcall(file.find,path:sub(#prefix+1),"nameasc")
+    local alternate,otherFiles,otherFolders=false,nil,nil
+    if file.findInGame then alternate,otherFiles,otherFolders=pcall(file.findInGame,path,"nameasc") end
+    if not ok and not alternate then error(tostring(files)) end
+    local function merge(first,second)
+        local result,seen={},{}
+        for _,list in ipairs({type(first)=="table" and first or {},type(second)=="table" and second or {}}) do
+            for _,value in ipairs(list) do
+                if type(value)=="string" and not seen[value] then seen[value]=true;result[#result+1]=value end
+            end
+        end
+        table.sort(result)
+        return result
+    end
+    return merge(ok and files,alternate and otherFiles),merge(ok and folders,alternate and otherFolders)
+end
+
+function PHONE.appHost.read(path)
+    local prefix="data/sf_filedata/"
+    if path:sub(1,#prefix)==prefix then return file.read(path:sub(#prefix+1)) end
+    assert(file.readInGame,"Game-file reading is unavailable")
+    return file.readInGame(path)
+end
+
+function PHONE.appHost.directory(path)
+    local last,start=0,1
+    while true do
+        local index=path:find("/",start,true)
+        if not index then break end
+        last,start=index,index+1
+    end
+    return path:sub(1,last-1)
+end
+
+function PHONE.appHost.samePackage(first,second)
+    if first.source~=second.source then return false end
+    local roots={PHONE.appHost.directory(first.path),PHONE.appHost.directory(second.path)}
+    local dependencies={{},{}}
+    for index,instance in ipairs({first,second}) do
+        for path,code in pairs(instance.dependencies or {}) do
+            dependencies[index][path:sub(#roots[index]+2)]=code
+        end
+    end
+    for path,code in pairs(dependencies[1]) do if dependencies[2][path]~=code then return false end end
+    for path,code in pairs(dependencies[2]) do if dependencies[1][path]~=code then return false end end
+    return true
+end
+
+function PHONE.appHost.call(instance, callback, ...)
+    if not instance or type(instance.module[callback]) ~= "function" then return true end
+    if instance.error or (callback=="close" and instance.cleanupDone) then return false end
+    local ok, result = pcall(instance.module[callback], instance.api, ...)
+    if not ok then
+        instance.error = tostring(result):sub(1,160)
+        PHONE.appHost.notice = instance.name .. ": " .. instance.error
+        if callback~="close" and type(instance.module.close)=="function" then
+            pcall(instance.module.close,instance.api)
+        end
+        instance.cleanupDone=true
+    end
+    return ok, result
+end
+
+function PHONE.appHost.storageName(instance, key)
+    if type(key) ~= "string" or #key<1 or #key>40 or not key:match("^[A-Za-z0-9_-]+$") then
+        error("Use a storage key with 1-40 letters, numbers, underscores or hyphens.")
+    end
+    return "mosapp_" .. instance.id .. "_" .. key .. ".txt"
+end
+
+function PHONE.appHost.errorMessage(value)
+    if type(value)=="table" then value=value.message or value.msg or "Starfall rejected the app module." end
+    return tostring(value)
+end
+
+function PHONE.appHost.create(source, filename)
+    local host = PHONE.appHost
+    local instance = {path=filename, source=source, state={}}
+    local api = {state=instance.state, width=480, height=380}
+    instance.api = api
+    api.companions={}
+    api.findCompanions=function(role) return host.request(instance,0,0,role or "",{}) end
+    api.callCompanion=function(target,action,payload) return host.request(instance,1,target,action,payload) end
+    api.label = function(x,y,text,color,face)
+        label(x+16,y+80,tostring(text),color or ink,face or smallFont)
+    end
+    api.theme = function() return {background=background,panel=panel,accent=accent,text=ink,muted=muted} end
+    api.home = function() instance.goHome=true end
+    api.reload = function() instance.reloadRequested=true end
+    api.room = function() return room end

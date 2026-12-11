@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_settings",name="Settings",legacyTab="settings",width=512,height=512,
+    open=function(api) api.legacy("open","settings") end,
+    draw=function(api) api.legacy("draw","settings") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","settings",x,y,right) end,
+    key=function(api,key) api.legacy("key","settings",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","settings") end end,
+    close=function(api) api.legacy("close","settings") end
+}

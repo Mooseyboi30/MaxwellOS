@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_files",name="Files",legacyTab="files",width=512,height=512,
+    open=function(api) api.legacy("open","files") end,
+    draw=function(api) api.legacy("draw","files") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","files",x,y,right) end,
+    key=function(api,key) api.legacy("key","files",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","files") end end,
+    close=function(api) api.legacy("close","files") end
+}

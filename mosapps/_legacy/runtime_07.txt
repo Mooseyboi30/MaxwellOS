@@ -1,0 +1,417 @@
+    elseif gameTab == "website" then renderWebsite()
+    elseif type(gameTab)=="string" and gameTab:sub(1,4)=="mos:" then PHONE.appHost.draw()
+    elseif gameTab == "maker" then PHONE.maker.draw()
+    elseif gameTab == "files" then PHONE.files.draw()
+    elseif gameTab == "paint" then PHONE.paint.draw()
+    elseif gameTab == "credits" or gameTab == "music" then PHONE.extras.draw(gameTab)
+    elseif gameTab == "changelog" then renderChangelog()
+    elseif gameTab == "settings" then
+        render.setColor(panel)
+        for i,page in ipairs({"color","name","wallpaper"}) do
+            local x=16+(i-1)*160
+            render.drawRect(x,72,152,26)
+            label(x+10,77,page=="color" and "Color" or (page=="name" and "Computer name" or "Wallpaper"),
+                settings.page==page and accent or muted,smallFont)
+            render.setColor(panel)
+        end
+        if settings.page == "wallpaper" then
+            PHONE.wallpaper.drawSettings()
+        elseif settings.page == "color" then
+            renderThemeSetup()
+        else
+            label(22, 122, "Current name: " .. computerName, ink)
+            render.setColor(panel)
+            render.drawRect(16, 161, 480, 46)
+            render.drawRect(16, 226, 160, 42)
+            label(28, 174, settings.name .. "_", accent)
+            label(28, 236, "Save name", accent)
+            label(22, 285, settings.storageError and "Local profile could not be saved." or settings.message, muted, smallFont)
+            label(22, 483, "Left/Right tabs  |  Type a name  |  Enter saves", muted, smallFont)
+        end
+    elseif gameTab == "hud" then
+        label(22, 85, "Chat overlay", accent, titleFont)
+        render.setColor(panel)
+        render.drawRect(16, 134, 480, 59)
+        label(28, 154, showChatHUD and "HUD on" or "HUD off", accent)
+        label(22, 217, "Connect to the linked Starfall HUD to see room chat.", muted, smallFont)
+        label(22, 244, "Press Enter or aim at the toggle and press E.", muted, smallFont)
+        label(381, 438, "Back to Apps", accent, smallFont)
+        label(22, 483, "Backspace returns to Apps.", muted, smallFont)
+    elseif gameTab == "contracts" then PHONE.contracts.draw()
+    elseif gameTab == "payments" then renderPayments()
+    elseif gameTab == "squadron" then PHONE.squadron.draw()
+    elseif gameTab == "mines" then renderMines()
+    else renderMatchTab() end
+end
+
+function PHONE.drawComputerScreen()
+    if not poweredOn then
+        render.setColor(Color(9, 13, 19))
+        render.drawRect(0, 0, 512, 512)
+        label(22, 449, "Computer off", muted)
+        label(22, 479, "Set the Wiremod Power input to 1.", muted, smallFont)
+        return
+    end
+    local now = timer.curtime()
+    local crashRemaining = startupUntil - now - themes.startupDuration
+    if crashRemaining > 0 then
+        render.setColor(Color(7, 15, 25))
+        render.drawRect(0, 0, 512, 512)
+        label(28, 114, "SYSTEM CRASH", Color(255, 120, 125), titleFont)
+        local detail = "Calculator exception: division by zero."
+        local visible = math.floor(#detail * math.min(1, (2.5 - crashRemaining) / 1.2))
+        label(28, 178, detail:sub(1, visible), Color(230, 241, 250), smallFont)
+        label(28, 224, "Restarting in " .. math.ceil(crashRemaining) .. "s", Color(155, 176, 198), smallFont)
+        return
+    end
+    if now < startupUntil then
+        local progress = 1 - (startupUntil - now) / themes.startupDuration
+        render.setColor(background)
+        render.drawRect(0, 0, 512, 512)
+        label(72, 200, "Starting computer", ink, titleFont)
+        render.setColor(panel)
+        render.drawRect(72, 260, 368, 10)
+        if progress > 0 then
+            render.setColor(accent)
+            render.drawRect(72, 260, 368 * progress, 10)
+        end
+        return
+    end
+    render.clear(background)
+    render.setColor(panel)
+    render.drawRect(0, 0, 512, 72)
+    if isOwner and not themeConfigured then
+        renderThemeSetup()
+        return
+    end
+    if isOwner and computerName == "" then
+        label(22, 10, "Computer setup", ink, titleFont)
+        label(22, 47, "Choose a computer name", muted, smallFont)
+        label(22, 111, "Use 1–24 letters, numbers, hyphens or underscores.", ink, smallFont)
+        render.setColor(panel)
+        render.drawRect(16, 147, 480, 50)
+        label(26, 163, nameDraft .. "_", accent)
+        label(22, 483, status ~= "" and status or
+            ((keyboardActive or PHONE.open or PHONE.controlsLocked) and "Type a name and press Enter." or "Look at the Wiremod Keyboard and press E."), muted, smallFont)
+        return
+    end
+    if gameTab=="menu" and isOwner then renderGameMenu(); return end
+    if room == "" and not gameTab then
+        render.drawRect(16, 423, 480, 48)
+    elseif not gameTab and not showPayments and not showPrivate and not showChannels then
+        render.drawRect(16, 372, 480, 102)
+    end
+    local title = room ~= "" and room:sub(1, 15) or "Chatroom"
+    if type(gameTab)=="string" and gameTab:sub(1,4)=="mos:" then
+        title=PHONE.appHost.active and PHONE.appHost.active.name or "Application"
+    elseif gameTab == "menu" then title = "Desktop"
+    elseif gameTab == "calculator" then title = "Calculator"
+    elseif gameTab == "website" then title = "Website Viewer"
+    elseif gameTab == "files" then title = "Files"
+    elseif gameTab == "maker" then title = "Website Maker"
+    elseif gameTab == "contracts" then title = "Contracts"
+    elseif gameTab == "paint" then title = "Paint"
+    elseif gameTab == "credits" then title = "Credits"
+    elseif gameTab == "music" then title = "HL2 Music Player"
+    elseif gameTab == "changelog" then title = "Changelog"
+    elseif PHONE.tools.handles(gameTab) then title=({manager="App Manager",notifications="Notifications",profile="Profile Transfer",dashboard="Wire Dashboard",windows="Windows"})[gameTab]
+    elseif gameTab == "settings" then title = "Settings"
+    elseif gameTab == "hud" then title = "HUD"
+    elseif gameTab == "tic" then title = "Tic-Tac-Toe"
+    elseif gameTab == "squadron" then title = "Star Squadron"
+    elseif gameTab == "mines" then title = "Minesweeper"
+    elseif gameTab == "chess" then title = "Chess"
+    elseif gameTab == "battleship" then title = "Battleship"
+    elseif gameTab == "pong" then title = "Pong"
+    elseif gameTab == "trail" then title = "Oregon Trail"
+    elseif showPayments then title = "Payments"
+    elseif showPrivate then title = "Private messages"
+    elseif showChannels then title = "Channels" end
+    label(22, 10, title, ink, titleFont)
+    if PHONE.controlsLocked and not PHONE.open then
+        label(22, 28, "Alt releases keyboard", muted, smallFont)
+    end
+
+    if not isOwner then
+        label(22, 46, "This terminal belongs to another player.", muted, smallFont)
+        return
+    end
+    if updates.latest then
+        local notice = "Go to GitHub for v" .. updates.latest
+        render.setFont(smallFont)
+        label(496 - render.getTextSize(notice), 46, notice, alertColor, smallFont)
+    else
+        label(376, 46, "Computer v" .. CHIP_VERSION, muted, smallFont)
+    end
+    if room ~= "" then
+        if not gameTab and not showPayments and not showPrivate then
+            render.setColor(background)
+            render.drawRect(265, 8, 100, 31)
+            label(276, 15, "F2 Channels", accent, smallFont)
+        end
+        if showChannels then
+            renderChannels()
+            return
+        end
+        if showPrivate then
+            renderPrivate()
+            return
+        end
+    end
+    if not joining and not versionWarning then
+        render.setColor(background)
+        render.drawRect(369, 8, 127, 31)
+        if gameTab == "menu" then
+            render.drawRect(236, 8, 129, 31)
+            label(247, 15, "F3 Chatrooms", accent, smallFont)
+        end
+        local shortcut = gameTab == "menu" and "Ctrl Last app" or "Ctrl Desktop"
+        label(380, 15, shortcut, accent, smallFont)
+        if gameTab then
+            renderAppsPanel()
+            return
+        end
+    end
+    local focused = keyboardActive or PHONE.open or PHONE.controlsLocked
+    if room == "" then
+        if versionWarning then
+            local warning = versionStatus(versionWarning.version)
+            label(22, 46, "Version mismatch", muted, smallFont)
+            label(22, 90, versionWarning.name .. "  #" .. versionWarning.id, ink)
+            label(22, 119, warning, accent, smallFont)
+            label(22, 148, "Some features may behave differently.", muted, smallFont)
+            label(22, 189, "Get matching versions:", ink, smallFont)
+            label(22, 214, "https://github.com/Mooseyboi30/MaxwellOS", accent, smallFont)
+            label(26, 439, "Enter continues  |  F2 goes back", ink)
+            return
+        end
+        label(22, 46, joining and "Enter server password" or "Select a server", muted, smallFont)
+        if joining then
+            label(22, 90, joining.name .. "  #" .. joining.id, ink)
+            local version = versionStatus(joining.version)
+            label(22, 119, version, muted, smallFont)
+            label(26, 439, "Password  " .. string.rep("*", math.min(32, #password)), accent)
+        else
+            if #directory == 0 then
+                label(22, 90, directoryReceived and "No matching chatroom servers found." or "Looking for chatroom servers...", muted)
+                if directoryReceived then
+                    label(22, 119, directoryDetail, muted, smallFont)
+                end
+            end
+            local first = math.max(1, selected - PICKER_ROWS + 1)
+            for i = first, math.min(first + PICKER_ROWS - 1, #directory) do
+                local entry = directory[i]
+                local active = i == selected
+                local y = 88 + (i - first) * 26
+                if active then
+                    render.setColor(panel)
+                    render.drawRect(16, y - 3, 480, 24)
+                end
+                label(22, y, (active and "> " or "  ") .. entry.name:sub(1, 22) .. "  #" .. entry.id,
+                    active and accent or ink)
+                local version = versionStatus(entry.version)
+                label(338, y, version, muted, smallFont)
+            end
+            label(26, 439, focused and "Up/Down selects   Enter opens" or "Use the wired keyboard to select", muted, smallFont)
+        end
+        local hint = joining and "Enter joins  |  F2 goes back  |  Alt exits" or "Ctrl Desktop  |  Alt exits"
+        label(22, 483, status ~= "" and status or (focused and hint or "Look at the Wiremod Keyboard and press E"), muted, smallFont)
+        return
+    end
+    if activeAlert and timer.curtime() < alertUntil then
+        label(22, 46, activeAlert, alertColor, smallFont)
+    else
+        label(22, 46, "# " .. channelName .. "  |  " .. versionStatus(roomVersion), accent, smallFont)
+    end
+
+    if PHONE.paint.preview then
+        local preview = PHONE.paint.preview
+        render.setColor(PHONE.paint.palette[8])
+        render.drawRect(81, 92, 350, 350)
+        for y, runs in pairs(preview.runs) do
+            for _, run in ipairs(runs) do
+                render.setColor(PHONE.paint.palette[run[3]])
+                render.drawRect(81 + (run[1] - 1) * 7, 92 + (y - 1) * 7, run[2] * 7, 7)
+            end
+        end
+        label(22, 464, preview.author .. " | F7 or Backspace to close", ink)
+        return
+    end
+    if #rows == 0 then label(22, 91, "No messages yet.", muted) end
+    local last = #rows - scroll
+    local first = math.max(1, last - ROWS_VISIBLE + 1)
+    for i = first, last do
+        local row = rows[i]
+        local y = 88 + (i - first) * 22
+        if row.thumbnail then
+            for j = 0, 63 do
+                local color = PHONE.paint.colorIndex(row.thumbnail:byte(j + 1))
+                render.setColor(PHONE.paint.palette[color == 0 and 8 or color])
+                render.drawRect(22 + j % 8 * 2, y + math.floor(j / 8) * 2, 2, 2)
+            end
+        end
+        label(row.thumbnail and 46 or 22, y, row.text, row.alert and alertColor or (row.mention and accent or ink), row.face)
+    end
+
+    if PHONE.typingNames and PHONE.typingNames ~= "" then
+        local names = PHONE.typingNames
+        local firstName, others = names:match("^([^ ]+) %+(%d+)$")
+        local who = firstName and (firstName .. " and " .. others .. " more are") or (names .. " is")
+        local line = wrapText(who .. " typing in #" .. channelName, 468, smallFont)[1]
+        label(22, 64, line, muted, smallFont)
+    end
+    local prompt = focused and ("> " .. draft .. "_")
+        or (draft ~= "" and draft or "Use the wired keyboard to type")
+    if prompt ~= lastPrompt then
+        promptRows = wrapText(prompt, 330, emojiFont)
+        lastPrompt = prompt
+    end
+    local firstPrompt = math.max(1, #promptRows - COMPOSER_ROWS + 1)
+    for i = firstPrompt, #promptRows do
+        label(26, 378 + (i - firstPrompt) * 18, promptRows[i], focused and accent or muted, emojiFont)
+    end
+    local hint = focused and "Ctrl Desktop  |  F2 Channels  |  F5 PM  |  F6 Leave"
+        or "Look at the Wiremod Keyboard and press E"
+    label(22, 483, status ~= "" and status or hint, muted, smallFont)
+end
+PHONE.baseDrawComputerScreen=PHONE.drawComputerScreen
+function PHONE.drawComputerScreen()
+    PHONE.baseDrawComputerScreen()
+    if PHONE.tools then
+        if not PHONE.tools.inWindowRender and poweredOn and timer.curtime()>=startupUntil and themeConfigured and computerName~="" and (gameTab=="menu" or gameTab=="windows") then PHONE.tools.drawTaskbar() end
+        PHONE.tools.drawToast()
+    end
+end
+
+hook.add("render", "chatroom_screen", function()
+    if isOwner and poweredOn and timer.curtime() >= startupUntil and gameTab == "pong"
+        and currentGame and currentGame.pong and currentGame.guest ~= "" and currentGame.winner == ""
+        and timer.curtime() >= (PHONE.pongKeyboardUntil or 0)
+        and (tonumber(roomVersion) or 0) >= 35.7 then
+        local now = timer.curtime()
+        if now >= (PHONE.pongAimAt or 0) then
+            PHONE.pongAimAt = now + 0.10
+            local _, y = render.cursorPos()
+            if y then
+                local target = math.max(32, math.min(268, math.floor(y - 120 + 0.5)))
+                local ball = currentGame.pong
+                local paddle = currentGame.mark == "X" and ball.left or ball.right
+                if math.abs(target - paddle) >= 2 then sendGameAction(4, 100 + target) end
+            end
+        end
+    end
+    PHONE.drawComputerScreen()
+    if isOwner and PHONE.screenMouseActive() and player():getEyeTrace().Entity == PHONE.mouseScreen then
+        local x, y = render.cursorPos()
+        if x and y and x >= 0 and x < 512 and y >= 0 and y < 512 then
+            render.setColor(Color(0, 0, 0))
+            render.drawRect(x - 2, y - 9, 5, 19)
+            render.drawRect(x - 9, y - 2, 19, 5)
+            render.setColor(Color(255, 255, 255))
+            render.drawRect(x, y - 8, 1, 17)
+            render.drawRect(x - 8, y, 17, 1)
+        end
+    end
+end)
+
+hook.add("drawhud", "chatroom_phone", function()
+    if not isOwner or not PHONE.open then return end
+    if not render.renderTargetExists("maxwellos_phone") then render.createRenderTarget("maxwellos_phone") end
+    local x, y, scale, face, fw, fh = PHONE.geometry()
+    render.selectRenderTarget("maxwellos_phone")
+    render.clear(background)
+    PHONE.drawComputerScreen()
+    render.selectRenderTarget()
+
+    render.setColor(Color(6, 9, 14, 245))
+    render.drawRect(x, y, fw, fh)
+    render.setColor(panel)
+    render.drawRect(x + 5, y + 5, fw - 10, fh - 10)
+    render.setColor(accent)
+    render.drawRect(x + 12, y + 41, face, 3)
+    label(x + 17, y + 15, "POCKET COMPUTER", ink, smallFont)
+    render.setColor(Color(115, 46, 49))
+    render.drawRect(x + fw - 43, y + 11, 26, 26)
+    label(x + fw - 35, y + 14, "X", ink, smallFont)
+
+    render.setColor(Color(255, 255, 255))
+    render.setRenderTargetTexture("maxwellos_phone")
+    render.drawTexturedRectUV(x + 14, y + 46, face, face, 0, 0, 0.5, 0.5)
+    render.setColor(accent)
+    render.drawRect(x + fw / 2 - 26, y + fh - 9, 52, 3)
+    if PHONE.lockNotice ~= "" and timer.curtime() < PHONE.lockNoticeUntil then
+        label(x + 18, y + face + 64, PHONE.lockNotice, alertColor, smallFont)
+    else
+        label(x + 18, y + face + 64,
+            PHONE.controlsLocked and "Alt unlocks | X closes" or "Shift+P to close", muted, smallFont)
+        label(x + fw - 108, y + face + 64,
+            PHONE.unread > 0 and ("PM " .. PHONE.unread .. "  OPEN") or "PM  OPEN",
+            PHONE.unread > 0 and alertColor or accent, smallFont)
+    end
+    -- Toggle is deliberately separate from the screen so it stays accessible
+    -- even while other apps (including chat and private messages) are open.
+    render.setColor(PHONE.controlsLocked and Color(27, 92, 72) or Color(46, 59, 73))
+    render.drawRect(x + 14, y + face + 82, fw - 28, 30)
+    label(x + 22, y + face + 88,
+        PHONE.controlsLocked and "LOCK CONTROLS: ON" or "LOCK CONTROLS: OFF",
+        PHONE.controlsLocked and accent or ink, smallFont)
+end)
+
+hook.add("drawhud", "chatroom_current_chat", function()
+    if not poweredOn or timer.curtime() < startupUntil or not isOwner or not showChatHUD or room == "" then return end
+    local title = "Room: " .. room .. "  |  # " .. channelName
+    local first = math.max(1, #rows - 5)
+    local count = math.max(0, #rows - first + 1)
+    render.setColor(background)
+    render.drawRect(16, 16, 500, 34 + count * 19)
+    render.setColor(accent)
+    render.drawRect(16, 16, 3, 34 + count * 19)
+    label(28, 24, title, accent, smallFont)
+    for i = first, #rows do
+        local row = rows[i]
+        label(28, 47 + (i - first) * 19, row.text, row.alert and alertColor or (row.mention and accent or ink), row.face)
+    end
+end)
+
+
+hook.add("drawhud", "maxwellos_phone_pm", function()
+    if not isOwner or not poweredOn or PHONE.open or timer.curtime() >= PHONE.alertUntil or PHONE.tools.dnd() then return end
+    label(22, 155, "New private message  |  Shift+P opens phone", accent, smallFont)
+end)
+
+if CLIENT then
+    themeConfigured=true
+    if computerName=="" then computerName="Classic" end
+    poweredOn=true;startupUntil=0
+    local active="calculator"
+    local function select(tab)
+        gameTab=tab=="chatrooms" and nil or tab
+    end
+    return {
+        focus=function(tab)
+            if active~=tab then changeGameTab(tab=="chatrooms" and nil or tab);active=tab end
+            select(tab);poweredOn=true;startupUntil=0;themeConfigured=true
+        end,
+        draw=function(tab)
+            local previous=gameTab;select(tab)
+            render.setColor(background);render.drawRect(0,0,512,512)
+            if room=="" and (MULTIPLAYER_TABS[tab] or tab=="payments" or tab=="contracts") then
+                label(20,90,"Open Chatrooms (Classic) and join a room first.",ink,smallFont)
+                gameTab=previous;return
+            end
+            if tab=="chatrooms" then PHONE.baseDrawComputerScreen()
+            else renderAppsPanel() end
+            gameTab=previous
+        end,
+        key=function(tab,key)
+            local previous=gameTab;select(tab);PHONE.typeKey(key);gameTab=previous
+        end,
+        click=function(tab,x,y,right)
+            local previous=gameTab;select(tab);PHONE.computerClickAt(x,y,right);gameTab=previous
+        end,
+        close=function(tab)
+            if tab=="music" then PHONE.extras.stop() end
+            if MULTIPLAYER_TABS[tab] then sendGameAction(0) end
+        end
+    }
+end

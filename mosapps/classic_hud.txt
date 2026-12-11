@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_hud",name="HUD",legacyTab="hud",width=512,height=512,
+    open=function(api) api.legacy("open","hud") end,
+    draw=function(api) api.legacy("draw","hud") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","hud",x,y,right) end,
+    key=function(api,key) api.legacy("key","hud",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","hud") end end,
+    close=function(api) api.legacy("close","hud") end
+}

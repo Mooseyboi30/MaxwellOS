@@ -1,0 +1,11 @@
+--@author Maxwell the cat
+-- Optional classic app; its shared compatibility engine is downloaded on demand.
+return {
+    id="classic_calculator",name="Calculator",legacyTab="calculator",width=512,height=512,
+    open=function(api) api.legacy("open","calculator") end,
+    draw=function(api) api.legacy("draw","calculator") end,
+    click=function(api,x,y,right) api.captureMouse(true);api.legacy("click","calculator",x,y,right) end,
+    key=function(api,key) api.legacy("key","calculator",key) end,
+    update=function(api) if api.focused() then api.legacy("focus","calculator") end end,
+    close=function(api) api.legacy("close","calculator") end
+}

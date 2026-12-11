@@ -1,0 +1,1229 @@
+            app.cursor=app.boundary(lines[nextRow].start+math.min(column,#lines[nextRow].text),-1)
+        elseif key==151 or key==152 then
+            local nextRow=math.max(1,math.min(#lines,row+(key==151 and -12 or 12)))
+            app.cursor=app.boundary(lines[nextRow].start+math.min(column,#lines[nextRow].text),-1)
+        elseif key==8 or key==127 then
+            local previous=app.boundary(app.cursor-1,-1)
+            app.text=app.text:sub(1,previous)..app.text:sub(app.cursor+1)
+            app.cursor=previous
+            app.confirm,app.overwrite=nil,nil
+        elseif enter then app.insert("\n")
+        elseif character then app.insert(character) end
+    end
+end
+
+function PHONE.files.click(x,y)
+    local app=PHONE.files
+    if y>=84 and y<118 then
+        if x<130 then
+            if app.discard("list") then app.mode="list"; app.refresh() end
+        elseif x<250 then app.new()
+        elseif x<370 then app.save()
+        else app.refresh() end
+        return
+    end
+    if y>=123 and y<154 then app.mode="name"; return end
+    if app.mode=="list" and y>=164 and y<434 then
+        local first=math.max(1,app.selected-13)
+        local name=app.names[first+math.floor((y-164)/18)]
+        if name then app.open(name) end
+    elseif app.mode~="list" and y>=164 and y<434 then
+        local lines=app.lines()
+        local row=math.min(#lines,app.firstLine+math.floor((y-164)/18))
+        render.setFont(font)
+        local column=math.max(0,math.floor((x-54)/render.getTextSize("M"))+(app.horizontal or 0))
+        app.cursor=app.boundary(lines[row].start+math.min(column,#lines[row].text),-1)
+        app.mode="edit"
+    end
+end
+
+function PHONE.files.draw()
+    local app=PHONE.files
+    for i,text in ipairs({"Files","New","Save F2","Refresh"}) do
+        local x=16+(i-1)*120
+        render.setColor(panel)
+        render.drawRect(x,84,114,32)
+        label(x+9,92,text,accent,smallFont)
+    end
+    label(22,130,"Name: "..app.name..(app.text~=app.original and " *" or ""),app.mode=="name" and accent or ink,smallFont)
+    if app.mode=="list" then
+        local first=math.max(1,app.selected-13)
+        for i=first,math.min(#app.names,first+14) do
+            label(22,166+(i-first)*18,(i==app.selected and "> " or "")..app.names[i],
+                i==app.selected and accent or ink,smallFont)
+        end
+        if #app.names==0 then label(22,180,"No .txt files found. Choose New.",muted,smallFont) end
+    else
+        local row,column,lines=app.position()
+        if row<app.firstLine then app.firstLine=row end
+        if row>=app.firstLine+15 then app.firstLine=row-14 end
+        app.horizontal=math.max(0,column-40)
+        render.setFont(font)
+        local charWidth=render.getTextSize("M")
+        local available=math.max(1,math.floor(440/charWidth))
+        for line=app.firstLine,math.min(#lines,app.firstLine+14) do
+            local y=166+(line-app.firstLine)*18
+            label(18,y,tostring(line),muted,smallFont)
+            local content=lines[line].text:sub(app.horizontal+1,app.horizontal+available)
+            label(54,y,content,ink,font)
+        end
+        if app.mode=="edit" and math.floor(timer.curtime()*2)%2==0 then
+            render.setColor(accent)
+            render.drawRect(54+(column-app.horizontal)*charWidth,166+(row-app.firstLine)*18,1,17)
+        end
+        label(22,444,"Line "..row.."  Column "..(column+1).."  "..#app.text.."/32768 bytes",muted,smallFont)
+    end
+    label(22,465,app.notice,ink,smallFont)
+    label(22,485,"F2 Save | Tab filename/editor | Ctrl Desktop",muted,smallFont)
+end
+
+
+PHONE.maker = {
+    name="My Website", filename="my_website.txt", textSize="22", pages={{route="home",items={}}},
+    page=1, selected=0, property=1, notice="Add an element, then edit its properties."
+}
+PHONE.maker.properties = {"Site","File","Subsite","Text","X","Y","Width","Height","Message","Go to","Text size"}
+PHONE.maker.keys = {"name","filename","route","text","x","y","w","h","message","target","textSize"}
+
+function PHONE.maker.current()
+    local app=PHONE.maker
+    local page=app.pages[app.page]
+    return page,page.items[app.selected]
+end
+
+function PHONE.maker.value(index)
+    local app=PHONE.maker
+    local page,item=app.current()
+    if index<=2 or index==11 then return app[app.keys[index]] end
+    if index==3 then return page.route end
+    return item and tostring(item[app.keys[index]] or "") or ""
+end
+
+function PHONE.maker.set(index,value)
+    local app=PHONE.maker
+    local page,item=app.current()
+    if index<=2 or index==11 then app[app.keys[index]]=value
+    elseif index==3 then page.route=value
+    elseif item then item[app.keys[index]]=value end
+    app.overwrite=nil
+end
+
+function PHONE.maker.add(kind)
+    local app=PHONE.maker
+    local page=app.current()
+    if #page.items>=24 then app.notice="Limit is 24 elements per subsite."; return end
+    page.items[#page.items+1]={
+        type=kind,text=kind=="text" and "New text" or (kind=="button" and "Click me" or "Type here"),
+        x="28",y=tostring(110+(#page.items%5)*65),w="216",h="44",
+        message="Button clicked.",target=""
+    }
+    app.selected,app.property=#page.items,4
+end
+
+function PHONE.maker.document()
+    local app=PHONE.maker
+    local size=tonumber(app.textSize)
+    if not size or size%1~=0 or size<6 or size>72 then return nil,"Text size must be a whole number from 6 to 72." end
+    local result,seen={},{}
+    for _,page in ipairs(app.pages) do
+        if page.route=="" or MAXWELLNET.route(page.route)~=page.route or seen[page.route] then
+            return nil,"Use unique subsite names with letters, numbers, slashes, underscores or hyphens."
+        end
+        seen[page.route]=true
+        result[page.route]={}
+        for index,item in ipairs(page.items) do
+            local copy={type=item.type,text=item.text,message=item.message:sub(1,120),target=item.target}
+            for _,key in ipairs({"x","y","w","h"}) do
+                local value=tonumber(item[key])
+                if not value or value~=value or value%1~=0 or value<0 or value>1023 then return nil,"Positions and sizes must be whole positive numbers." end
+                copy[key]=value
+            end
+            if copy.w<1 or copy.h<1 or copy.h>512 or copy.w>512 or copy.x+copy.w>512 or copy.y+copy.h>1023 then
+                return nil,"Elements must fit inside the 512 x 1023 page."
+            end
+            if copy.type=="text" then
+                -- Match Website Viewer's font and width when sizing exported boxes.
+                local scaledSize=math.max(8,math.floor(size*0.625+0.5))
+                app.exportFonts=app.exportFonts or {}
+                app.exportFonts[scaledSize]=app.exportFonts[scaledSize] or render.createFont("Roboto",scaledSize,500)
+                local face=app.exportFonts[scaledSize]
+                render.setFont(face)
+                local _,lineHeight=render.getTextSize("Ag")
+                lineHeight=math.max(1,lineHeight)
+                local lines=0
+                for paragraph in (copy.text.."\n"):gmatch("([^\n]*)\n") do
+                    lines=lines+math.max(1,#wrapText(paragraph,copy.w*0.625,face))
+                end
+                copy.h=math.max(copy.h,math.ceil(lines*lineHeight/0.625))
+                if copy.h>512 or copy.y+copy.h>1023 then
+                    return nil,"Text element "..index.." needs more space. Increase Width, reduce Text size or split it into multiple text elements."
+                end
+            end
+            copy.id="element_"..index
+            result[page.route][#result[page.route]+1]=copy
+        end
+    end
+    if not seen.home then return nil,"Keep a home subsite as the entry page." end
+    for _,items in pairs(result) do
+        for _,item in ipairs(items) do
+            if item.type=="button" and item.target~="" and not seen[item.target] then return nil,"A button links to a subsite that does not exist." end
+        end
+    end
+    return result
+end
+
+
+function PHONE.maker.luaLiteral(value)
+    local kind=type(value)
+    if kind=="string" then return string.format("%q",value) end
+    if kind=="number" then
+        assert(value==value and value~=math.huge and value~=-math.huge,"Invalid number")
+        return tostring(value)
+    end
+    if kind=="boolean" then return tostring(value) end
+    assert(kind=="table","Unsupported website data")
+    local keys,parts={},{}
+    for key in pairs(value) do keys[#keys+1]=key end
+    table.sort(keys,function(a,b) return tostring(a)<tostring(b) end)
+    for _,key in ipairs(keys) do
+        parts[#parts+1]="["..PHONE.maker.luaLiteral(key).."]="..PHONE.maker.luaLiteral(value[key])
+    end
+    return "{"..table.concat(parts,",").."}"
+end
+
+function PHONE.maker.export()
+    local app=PHONE.maker
+    local pages,err=app.document()
+    if not pages then app.notice=err; return end
+    local filename=PHONE.files.filename(app.filename)
+    if not filename or app.name=="" then app.notice="Enter a site name and valid .txt filename."; return end
+    local source="--".."@name MaxwellNET Website\n".."--".."@shared\n\nlocal NAME = "..string.format("%q",app.name:sub(1,32))..
+        "\n".."\
+-- Publish discovery metadata independently of page requests.\
+hook.add(\"remote\",\"made_site_discovery\",function(_,_,protocol)\
+    if protocol==\"starfall_website_discover_v1\" then return chip():entIndex(),NAME end\
+end)\
+if SERVER then\
+    local function announce()\
+        pcall(hook.runRemote,nil,\"starfall_website_register_v1\",chip():entIndex(),NAME)\
+    end\
+    timer.simple(0.5,announce)\
+    timer.create(\"made_site_announce\",3,0,announce)\
+end\
+\
+".."local TEXT_SIZE = "..tostring(tonumber(app.textSize)).."\nlocal PAGES = "..app.luaLiteral(pages).."\n"
+    source=source..[=[
+local inputs = setmetatable({}, {__mode="k"})
+if SERVER then
+    hook.add("remote","made_website",function(sender,user,protocol,first,second,third,fourth)
+        if protocol=="starfall_website_discover_v1" then return chip():entIndex(),NAME end
+        if protocol=="starfall_website_page_v1" then
+            local route=second or "home"
+            local items=PAGES[route] or PAGES.home
+            local options={512,buttons={},inputs={}}
+            for _,item in ipairs(items) do
+                options[1]=math.min(1023,math.max(options[1],item.y+item.h))
+                if item.type=="button" then
+                    options.buttons[#options.buttons+1]={item.x,item.y,item.w,item.h,item.text,item.id}
+                elseif item.type=="input" then
+                    options.inputs[#options.inputs+1]={item.x,item.y,item.w,item.h,item.text,item.id,80,""}
+                end
+            end
+            return chip():entIndex(),NAME,NAME,{"Made with MaxwellOS Website Maker"},
+                false,{"Roboto",TEXT_SIZE,500},false,false,options
+        end
+        if not user or not user:isValid() or not user:isPlayer() then return end
+        if protocol=="starfall_website_screen_v1" then
+            local frame={{"rect",0,0,512,512,21,32,48},{"text",24,24,464,36,245,250,255,NAME}}
+            for _,item in ipairs(PAGES[second or "home"] or PAGES.home) do
+                if item.type=="text" then
+                    frame[#frame+1]={"text",item.x,item.y,item.w,item.h,245,250,255,item.text}
+                elseif item.type=="button" then
+                    frame[#frame+1]={"rect",item.x,item.y,item.w,item.h,45,115,108}
+                    local inset=math.min(4,item.w/4,item.h/4)
+                    frame[#frame+1]={"text",item.x+inset,item.y+inset,item.w-2*inset,item.h-2*inset,245,250,255,item.text}
+                end
+            end
+            return frame
+        elseif protocol=="starfall_website_button_v1" then
+            for _,item in ipairs(PAGES[fourth or "home"] or PAGES.home) do
+                if item.type=="button" and item.id==first then
+                    local values=type(second)=="table" and second or {}
+                    local text=item.message
+                    for _,field in ipairs(PAGES[fourth or "home"] or PAGES.home) do
+                        if field.type=="input" and type(values[field.id])=="string" then
+                            text=text:gsub("{input}",function() return values[field.id]:sub(1,80) end)
+                            break
+                        end
+                    end
+                    return {ok=true,message=text,sound="click",route=item.target~="" and item.target or nil}
+                end
+            end
+        elseif protocol=="starfall_website_input_v1" then
+            inputs[user]=inputs[user] or {}
+            inputs[user][first]=tostring(second):sub(1,80)
+            return {ok=true,message="Entered: "..inputs[user][first],sound="success"}
+        end
+    end)
+end
+]=]
+    if #source>32768 then app.notice="Export exceeds the 32768-byte editor limit."; return end
+    local ok,exists=pcall(file.exists,filename)
+    if not ok then app.notice="Grant file access before exporting."; return end
+    if exists and app.overwrite~=filename then
+        app.overwrite=filename
+        app.notice="File exists. Export again to replace it."
+        return
+    end
+    local saved=pcall(function()
+        file.write(filename,source)
+        assert(file.read(filename)==source)
+    end)
+    if not saved then app.notice="Export failed. Check file permissions."; return end
+    app.filename,app.overwrite=filename,nil
+    app.notice="Exported "..filename.." to data/sf_filedata."
+end
+
+function PHONE.maker.key(key,enter,character)
+    local app=PHONE.maker
+    if key==164 then app.export()
+    elseif key==9 then app.property=app.property%#app.properties+1
+    elseif key==17 then app.property=math.max(1,app.property-1)
+    elseif key==18 then app.property=math.min(#app.properties,app.property+1)
+    elseif key==151 or key==152 then
+        local page=app.current()
+        app.selected=math.max(0,math.min(#page.items,app.selected+(key==151 and -1 or 1)))
+    elseif key==8 or key==127 then app.set(app.property,app.value(app.property):sub(1,-2))
+    elseif character then
+        local value=app.value(app.property)
+        local _,item=app.current()
+        local limit=app.property==1 and 32 or (app.property==4 and (item and item.type=="text" and 512 or 80) or (app.property==10 and 64 or 120))
+        if #value+#character<=limit then app.set(app.property,value..character) end
+    end
+end
+
+function PHONE.maker.click(x,y)
+    local app=PHONE.maker
+    if x>=272 and y>=448 and y<462 then
+        app.previewExpanded=not app.previewExpanded
+    elseif y>=84 and y<116 then
+        if x<120 then
+            if #app.pages>=16 then app.notice="Limit is 16 subsites."; return end
+            app.pages[#app.pages+1]={route="page_"..(#app.pages+1),items={}}
+            app.page,app.selected,app.property=#app.pages,0,3
+        elseif x<200 then app.page=math.max(1,app.page-1); app.selected=0
+        elseif x<280 then app.page=math.min(#app.pages,app.page+1); app.selected=0
+        elseif x<396 then
+            local page=app.current()
+            if app.selected>0 then table.remove(page.items,app.selected); app.selected=math.min(app.selected,#page.items) end
+        else app.export() end
+    elseif y>=120 and y<152 then
+        if x<176 then app.add("text")
+        elseif x<336 then app.add("button")
+        else
+            local count=0
+            for _,item in ipairs((app.current()).items) do if item.type=="input" then count=count+1 end end
+            if count>=8 then app.notice="Limit is 8 inputs per subsite." else app.add("input") end
+        end
+    elseif x<264 and y>=164 and y<444 then
+        app.property=math.min(#app.properties,math.floor((y-164)/25)+1)
+    elseif x>=272 and y>=164 and y<248 then
+        local page=app.current()
+        local first=math.max(1,app.selected-3)
+        app.selected=math.min(#page.items,first+math.floor((y-164)/21))
+    end
+end
+
+function PHONE.maker.draw()
+    local app=PHONE.maker
+    local page,item=app.current()
+    local toolbar={{16,100,"+ Subsite"},{120,76,"< Page"},{200,76,"Page >"},{280,112,"Remove"},{396,100,"Export F2"}}
+    for _,button in ipairs(toolbar) do
+        render.setColor(panel)
+        render.drawRect(button[1],84,button[2],32)
+        label(button[1]+5,92,button[3],accent,smallFont)
+    end
+    for i,name in ipairs({"+ Text","+ Button","+ Input"}) do
+        local x=16+(i-1)*160
+        render.setColor(panel)
+        render.drawRect(x,120,152,32)
+        label(x+8,128,name,accent,smallFont)
+    end
+    for i,name in ipairs(app.properties) do
+        local value=app.value(i)
+        local y=164+(i-1)*25
+        render.setColor(i==app.property and accent or panel)
+        render.drawRect(16,y,244,23)
+        local rows=wrapText(name..": "..value,230,smallFont)
+        label(22,y+4,rows[#rows] or (name..": "),i==app.property and background or ink,smallFont)
+    end
+    local first=math.max(1,app.selected-3)
+    for i=first,math.min(#page.items,first+3) do
+        label(272,168+(i-first)*21,(i==app.selected and "> " or "")..i.." "..page.items[i].type,ink,smallFont)
+    end
+    render.setColor(Color(21,32,48))
+    render.drawRect(app.previewExpanded and 16 or 272,app.previewExpanded and 164 or 254,app.previewExpanded and 480 or 220,app.previewExpanded and 284 or 194)
+    local previewLeft=app.previewExpanded and 22 or 278
+    local previewTop=app.previewExpanded and 184 or 265
+    label(previewLeft,app.previewExpanded and 166 or 258,"/"..page.route,accent,smallFont)
+    local scale=app.previewExpanded and 0.5 or 0.35
+    local previewSize=math.max(3,math.floor((tonumber(app.textSize) or 22)*scale+0.5))
+    app.previewFonts=app.previewFonts or {}
+    app.previewFonts[previewSize]=app.previewFonts[previewSize] or render.createFont("Roboto",previewSize,500)
+    app.previewFont=app.previewFonts[previewSize]
+    local previewInk=Color(245,250,255)
+    for elementIndex,element in ipairs(page.items) do
+        local x,y=tonumber(element.x) or 0,tonumber(element.y) or 0
+        local w,h=tonumber(element.w) or 1,tonumber(element.h) or 1
+        if x>=0 and y>=0 and w>0 and h>0 and x+w<=512 and y<512 then
+            local px,py=previewLeft+x*scale,previewTop+y*scale
+            -- Preview text may grow below its configured box while editing.
+            local visibleHeight=(element.type=="text" and (512-y) or math.min(h,512-y))*scale
+            if element.type~="text" then
+                render.setColor(element.type=="button" and Color(45,115,108) or panel)
+                render.drawRect(px,py,math.max(1,w*scale),math.max(1,visibleHeight))
+            end
+            render.setFont(app.previewFont)
+            local _,lineHeight=render.getTextSize("Ag")
+            lineHeight=math.max(1,lineHeight)
+            local rows={}
+            for paragraph in (element.text.."\n"):gmatch("([^\n]*)\n") do
+                local lines=wrapText(paragraph,math.max(1,w*scale),app.previewFont)
+                if #lines==0 then lines={""} end
+                for _,line in ipairs(lines) do rows[#rows+1]=line end
+            end
+            local capacity=math.max(1,math.floor(visibleHeight/lineHeight))
+            local first=1
+            for i=first,math.min(#rows,first+capacity-1) do
+                local offset=(i-first)*lineHeight
+                if py+offset+lineHeight<=previewTop+512*scale then
+                    label(px,py+offset,rows[i],previewInk,app.previewFont)
+                end
+            end
+        end
+    end
+    label(278,449,app.previewExpanded and "Shrink preview" or "Enlarge preview",accent,smallFont)
+    label(22,463,app.notice,ink,smallFont)
+    label(22,485,"Tab/Up/Down property | PgUp/PgDn element | F2 Export",muted,smallFont)
+end
+
+local function sendPaymentAction(action, id, amount)
+    if net.getBytesLeft() < 64 then
+        paymentStatus = "Connection busy. Try again shortly."
+        return false
+    end
+    net.start("room_payment")
+    net.writeUInt(action, 2)
+    net.writeUInt(id or 0, 32)
+    net.writeUInt(amount or 0, 32)
+    net.send()
+    return true
+end
+
+local function refreshPayments()
+    paymentStatus = "Loading recipients..."
+    sendPaymentAction(0)
+end
+
+local function handlePayment(key, enter)
+    if paymentWaiting then return end
+    if paymentReview then
+        if key == 127 or key == 8 then
+            sendPaymentAction(3)
+            paymentReview, paymentStatus = nil, ""
+        elseif enter then
+            local token = paymentReview.token
+            paymentWaiting = timer.curtime() + 5
+            paymentStatus = "Opening payment prompt..."
+            if not sendPaymentAction(2, token) then paymentWaiting = nil end
+        end
+        return
+    end
+    if key == 17 then
+        paymentSelection = math.max(1, paymentSelection - 1)
+    elseif key == 18 then
+        paymentSelection = math.max(1, math.min(#paymentRecipients, paymentSelection + 1))
+    elseif key >= 48 and key <= 57 and #paymentAmount < 9 then
+        paymentAmount = paymentAmount .. string.char(key)
+    elseif key == 127 or key == 8 then
+        paymentAmount = paymentAmount:sub(1, -2)
+    elseif key == 82 or key == 114 then
+        refreshPayments()
+    elseif enter then
+        local recipient = paymentRecipients[paymentSelection]
+        local amount = tonumber(paymentAmount)
+        if not recipient then
+            paymentStatus = "Select a recipient first."
+        elseif not amount or amount < 1 then
+            paymentStatus = "Enter a positive whole-dollar amount."
+        else
+            paymentWaiting = timer.curtime() + 5
+            paymentStatus = "Checking recipient..."
+            if not sendPaymentAction(1, recipient.id, amount) then paymentWaiting = nil end
+        end
+    end
+end
+
+PHONE.extras = {
+    credits = {
+        {"Project creator", "Turkey eating maxwell the cat", "https://steamcommunity.com/id/Maxwellthecatfromgmod/"},
+        {"Contributor", "electr0n", "https://steamcommunity.com/id/notanotherminge"},
+        {"Special thanks", "izkrenada", "https://steamcommunity.com/id/izkrenofficialuser"},
+        {"Source and downloads", "GitHub", "https://github.com/Mooseyboi30/MaxwellOS"}
+    },
+    music = {
+        {"CP Violation", "HL2_song20_submix0.mp3"},
+        {"Triage at Dawn", "HL2_song23_SuitSong3.mp3"},
+        {"Apprehension and Evasion", "HL2_song29.mp3"},
+        {"Particle Ghost", "HL2_song1.mp3"},
+        {"The Innsbruck Experiment", "HL2_song4.mp3"},
+        {"Broken Symmetry", "HL2_song17.mp3"},
+        {"Brane Scan", "HL2_song31.mp3"},
+        {"Dark Energy", "HL2_song3.mp3"},
+        {"Pulse Phase", "HL2_song6.mp3"},
+        {"Ravenholm Reprise", "HL2_song7.mp3"},
+        {"Probably Not a Problem", "HL2_song33.mp3"},
+        {"Calabi-Yau Model", "HL2_song30.mp3"},
+        {"Slow Light", "HL2_song32.mp3"},
+        {"Our Resurrected Teleport", "HL2_song26.mp3"},
+        {"Lab Practicum", "HL2_song2.mp3"},
+        {"Nova Prospekt", "HL2_song19.mp3"},
+        {"LG Orbifold", "HL2_song16.mp3"},
+        {"Kaon", "HL2_song15.mp3"},
+        {"You're Not Supposed to Be Here", "HL2_song14.mp3"},
+        {"Suppression Field", "HL2_song13.mp3"},
+        {"Eine Kleiner Elevatormuzik", "VLVX_song1.mp3", "Episode One"},
+        {"Combine Advisory", "VLVX_song2.mp3", "Episode One"},
+        {"Guard Down", "VLVX_song4.mp3", "Episode One"},
+        {"Darkness at Noon", "VLVX_song8.mp3", "Episode One"},
+        {"Disrupted Original", "VLVX_song11.mp3", "Episode One"},
+        {"Self Destruction", "VLVX_song12.mp3", "Episode One"},
+        {"What Kind of Hospital Is This?", "VLVX_song18.mp3", "Episode One"},
+        {"Infraradiant", "VLVX_song19a.mp3", "Episode One"},
+        {"Decay Mode", "VLVX_song19b.mp3", "Episode One"},
+        {"Penultimatum", "VLVX_song21.mp3", "Episode One"},
+        {"No One Rides for Free", "VLVX_song0.mp3", "Episode Two"},
+        {"Dark Interval", "VLVX_song3.mp3", "Episode Two"},
+        {"Crawl Yard", "VLVX_song9.mp3", "Episode Two"},
+        {"Nectarium", "VLVX_song15.mp3", "Episode Two"},
+        {"Extinction Event Horizon", "VLVX_song20.mp3", "Episode Two"},
+        {"Vortal Combat", "VLVX_song22.mp3", "Episode Two"},
+        {"Sector Sweep", "VLVX_song23.mp3", "Episode Two"},
+        {"Shu'ulathoi", "VLVX_song23ambient.mp3", "Episode Two"},
+        {"Last Legs", "VLVX_song24.mp3", "Episode Two"},
+        {"Abandoned in Place", "VLVX_song25.mp3", "Episode Two"},
+        {"Inhuman Frequency", "VLVX_song26.mp3", "Episode Two"},
+        {"Hunting Party", "VLVX_song27.mp3", "Episode Two"},
+        {"Eon Trap", "VLVX_song28.mp3", "Episode Two"}
+    },
+    musicTop = 1,
+    selected = {credits = 1, music = 1}
+}
+
+function PHONE.extras.stop()
+    local extras = PHONE.extras
+    if extras.sound then pcall(function() extras.sound:destroy() end) end
+    extras.sound = nil
+    extras.message, extras.nowPlaying = nil, nil
+end
+
+function PHONE.extras.activate(tab)
+    local extras = PHONE.extras
+    local entry = extras[tab][extras.selected[tab]]
+    if tab == "credits" then
+        if entry[3] then
+            setClipboardText(entry[3])
+            extras.message = "Link copied: " .. entry[3]
+        end
+        return
+    end
+    extras.stop()
+    local ok = pcall(function()
+        extras.sound = sound.create(player(), "music/" .. entry[2])
+        extras.sound:setSoundLevel(0)
+        extras.sound:play()
+        extras.sound:setVolume(0.5)
+    end)
+    if ok then
+        extras.nowPlaying = "Playing " .. entry[1]
+        extras.message = extras.nowPlaying
+    else
+        extras.stop()
+        extras.message = "Playback unavailable. Check sound permission."
+    end
+end
+
+function PHONE.extras.moveMusic(delta)
+    local extras = PHONE.extras
+    local index = math.max(1, math.min(#extras.music, extras.selected.music + delta))
+    extras.selected.music = index
+    extras.musicTop = math.max(index - 3, math.min(index, extras.musicTop))
+end
+
+function PHONE.extras.key(tab, key, enter)
+    local extras = PHONE.extras
+    if enter then extras.activate(tab)
+    elseif tab == "music" then
+        if key == 17 then extras.moveMusic(-1)
+        elseif key == 18 then extras.moveMusic(1)
+        elseif key == 151 then extras.moveMusic(-4)
+        elseif key == 152 then extras.moveMusic(4)
+        elseif key == 32 then extras.stop() end
+    elseif key == 17 then extras.selected[tab] = math.max(1, extras.selected[tab] - 1)
+    elseif key == 18 then extras.selected[tab] = math.min(#extras[tab], extras.selected[tab] + 1) end
+end
+
+function PHONE.extras.click(tab, x, y)
+    local extras = PHONE.extras
+    if tab == "music" and y >= 400 and y < 446 then
+        if x < 170 then extras.stop()
+        elseif x < 333 then extras.moveMusic(-4)
+        else extras.moveMusic(4) end
+        return
+    end
+    if y < 94 or y >= 394 or (y - 94) % 75 >= 64 then return end
+    local first = tab == "music" and extras.musicTop or 1
+    local index = first + math.floor((y - 94) / 75)
+    if extras[tab][index] then
+        extras.selected[tab] = index
+        extras.activate(tab)
+    end
+end
+
+function PHONE.extras.draw(tab)
+    local extras = PHONE.extras
+    local first = tab == "music" and extras.musicTop or 1
+    for i = first, math.min(first + 3, #extras[tab]) do
+        local entry = extras[tab][i]
+        local y = 94 + (i - first) * 75
+        render.setColor(panel)
+        render.drawRect(16, y, 480, 64)
+        label(27, y + 9, entry[1], extras.selected[tab] == i and accent or ink)
+        if tab == "music" then
+            label(27, y + 34, entry[3] or "Half-Life 2", muted, smallFont)
+        elseif tab == "credits" then
+            label(27, y + 34, entry[2], muted, smallFont)
+            if entry[3] then label(402, y + 34, "Copy link", accent, smallFont) end
+        end
+    end
+    if tab == "music" then
+        label(27, 412, "Stop", accent)
+        label(181, 412, "< Prev page", accent)
+        label(345, 412, "Next page >", accent)
+    end
+    if extras.message then
+        for i, line in ipairs(wrapText(extras.message, 460, smallFont)) do
+            label(22, 451 + (i - 1) * 16, line, muted, smallFont)
+        end
+    end
+    label(22, 487, tab == "credits" and "Up/Down selects | Enter copies link" or "Arrows select | PgUp/PgDn scrolls | Enter plays | Space stops", muted, smallFont)
+end
+
+function PHONE.syncSoloGame()
+    if not isOwner then return end
+    if PHONE.runningSolo then hook.remove("think", "maxwellos_solo_game") end
+    PHONE.squadron.lastTick = nil
+    PHONE.runningSolo = nil
+    if not poweredOn then return end
+    local update
+    if gameTab == "squadron" then update = PHONE.squadron.update
+    elseif gameTab == "mines" then
+        update = function()
+            if mineSearch and not mineSearch() then mineSearch = nil end
+        end
+    end
+    if not update then return end
+    PHONE.runningSolo = gameTab
+    hook.add("think", "maxwellos_solo_game", function()
+        local now = timer.curtime()
+        if now >= startupUntil then update(now) end
+    end)
+end
+
+local function changeGameTab(tab)
+    if gameTab=="windows" and tab~="windows" then
+        timer.remove("room_website_refresh");timer.remove("room_website_screen_refresh")
+    end
+    if room == "" and (MULTIPLAYER_TABS[tab] or tab == "payments" or tab == "contracts") then return end
+    if gameTab == "payments" and paymentWaiting then return end
+    if MULTIPLAYER_TABS[tab] and tab ~= gameWatchTab
+        and (currentGame or (gameEntryUntil and timer.curtime() < gameEntryUntil)) then return end
+    -- The host closes a classic game explicitly; switching app windows preserves its match.
+    if MULTIPLAYER_TABS[tab] then
+        if not sendGameAction(1, MULTIPLAYER_TABS[tab]) then return end
+        if tab ~= gameWatchTab then
+            matches, currentGame, selectedMatch, gameStatus = {}, nil, 1, ""
+            chessFrom, chessPromotion = nil, false
+            chessHints, chessMoveScroll = {}, 0
+            battleshipCursor, battleshipVertical = 1, false
+        end
+        gameWatchTab = tab
+    end
+    if showPayments then
+        sendPaymentAction(3)
+        showPayments, paymentReview = false, nil
+    end
+    if gameTab == "website" and tab ~= "website" then
+        timer.remove("room_website_refresh")
+        timer.remove("room_website_screen_refresh")
+        websiteFrame, websiteFrameSite = nil, nil
+    end
+    if tab == "calculator" and gameTab ~= tab then calculator.streamGreeting = math.random(10) == 1 end
+    if gameTab == "credits" then PHONE.extras.message = nil end
+    if tab == "music" and PHONE.extras.sound then PHONE.extras.message = PHONE.extras.nowPlaying end
+    if gameTab ~= tab then PHONE.appHost.switch(tab) end
+    gameTab = tab
+    PHONE.syncSoloGame()
+    local arcade = tab == "squadron" and 1 or (tab == "pong" and 2 or 0)
+    if arcade ~= (PHONE.wireArcade or 0) and net.getBytesLeft() >= 32 then
+        PHONE.wireArcade = arcade
+        net.start("room_arcade_repeat")
+        net.writeUInt(arcade, 2)
+        net.send()
+    end
+    if tab == "website" then websiteControls.startedAt=timer.curtime(); startWebsitePolling() end
+    if tab=="windows" and PHONE.tools and PHONE.tools.windows[PHONE.tools.focus] then PHONE.tools.focusWindow(PHONE.tools.focus) end
+    if tab ~= "menu" then lastApp = tab end
+    if tab == "files" then PHONE.files.refresh() end
+    if tab == "contracts" then PHONE.contracts.send("contracts_list") end
+    if tab == "payments" then
+        showPayments = true
+        refreshPayments()
+    end
+end
+
+PHONE.toolsFont=render.createFont("Roboto",14,500)
+PHONE.tools=(function()
+-- Client desktop extensions. The host supplies its existing app and input callbacks.
+return function(C)
+    local T={all={},query="",selected=1,top=1,windows={},focus=0,nextWindow=0,notes={},seen={},message="",undo={},redo={}}
+    local state={order={},pins={},disabled={},dnd=false}
+    local function clean(s,n) return tostring(s or ""):gsub("%c"," "):sub(1,n or 80) end
+    local function readJSON(path,limit)
+        local ok,text=pcall(file.read,path)
+        if not ok or type(text)~="string" or #text>(limit or 32768) then return nil end
+        local decoded,value=pcall(json.decode,text)
+        return decoded and type(value)=="table" and value or nil
+    end
+    local function save(path,value)
+        local ok=pcall(function() file.write(path,json.encode(value)) end)
+        if not ok then T.message="Could not save. Grant file access." end
+        return ok
+    end
+    local function theme() return C.theme() end
+    local function text(x,y,s,color,width)
+        local lines=C.wrap(clean(s,120),width or math.max(16,504-x))
+        local line=lines[1] or ""
+        if #lines>1 then line=line:sub(1,math.max(1,#line-3)).."..." end
+        C.label(x,y,line,color or theme().text)
+    end
+    local function button(x,y,w,s,on)
+        render.setColor(on and theme().accent or theme().panel);render.drawRect(x,y,w,30)
+        local padding=math.min(7,math.floor(w/6))
+        text(x+padding,y+7,s,on and theme().background or theme().text,w-padding*2)
+    end
+    local function inside(x,y,l,t,w,h) return x>=l and x<l+w and y>=t and y<t+h end
+    function T.loadSettings()
+        local data=readJSON("maxwellos_desktop.json")
+        if data then
+            for _,key in ipairs({"order","pins","disabled"}) do if type(data[key])=="table" then state[key]=data[key] end end
+            local pins,order,disabled={},{},{}
+            for i=1,math.min(5,#state.pins) do if type(state.pins[i])=="string" then pins[#pins+1]=state.pins[i] end end
+            for i=1,math.min(256,#state.order) do if type(state.order[i])=="string" then order[#order+1]=state.order[i] end end
+            for id,value in pairs(state.disabled) do if type(id)=="string" and id:sub(1,4)=="mos:" and value==true then disabled[id]=true end end
+            state.pins,state.order,state.disabled=pins,order,disabled
+            state.dnd=data.dnd==true
+        end
+    end
+    T.loadSettings()
+    local savedNotes=readJSON("maxwellos_notifications.json")
+    if savedNotes then for i=1,math.min(50,#savedNotes) do
+        local note=savedNotes[i]
+        if type(note)=="table" then T.notes[#T.notes+1]={title=clean(note.title,32),body=clean(note.body,180)} end
+    end end
+    function T.dnd() return state.dnd end
+    function T.notify(title,body,key)
+        if body=="" then return end
+        key=key or (title..":"..body)
+        local now=timer.curtime()
+        if T.seen[key] and now-T.seen[key]<2 then return end
+        T.seen[key]=now
+        local count=0;for _ in pairs(T.seen) do count=count+1 end
+        if count>128 then T.seen={[key]=now} end
+        if #T.notes>=50 then table.remove(T.notes) end
+        table.insert(T.notes,1,{title=clean(title,32),body=clean(body,180)})
+        save("maxwellos_notifications.json",T.notes)
+        if not state.dnd then T.toast=T.notes[1];T.toastUntil=timer.curtime()+4 end
+    end
+    function T.capture(entries)
+        T.all=entries
+        T.applyOrder()
+    end
+    function T.applyOrder()
+        local ranked={}
+        for index,id in ipairs(state.order) do if type(id)=="string" then ranked[id]=index end end
+        local entries={}
+        for _,entry in ipairs(T.all) do
+            if not state.disabled[entry.tab] and (T.query=="" or entry.name:lower():find(T.query:lower(),1,true)) then entries[#entries+1]=entry end
+        end
+        table.sort(entries,function(a,b)
+            local ar,br=ranked[a.tab] or 10000,ranked[b.tab] or 10000
+            if ar~=br then return ar<br end
+            local ai,bi=1,1
+            for i,entry in ipairs(T.all) do if entry==a then ai=i end;if entry==b then bi=i end end
+            return ai<bi
+        end)
+        C.setEntries(entries)
+    end
+    function T.pin(tab)
+        for i,id in ipairs(state.pins) do if id==tab then table.remove(state.pins,i);save("maxwellos_desktop.json",state);return end end
+        if #state.pins>=5 then T.message="Unpin a shortcut first (five taskbar pins).";T.desktopMessage=T.message;return end
+        state.pins[#state.pins+1]=tab;save("maxwellos_desktop.json",state)
+    end
+    local function entryFor(tab)
+        for _,entry in ipairs(T.all) do if entry.tab==tab then return entry end end
+    end
+    function T.drawDesktop()
+        button(8,5,266,T.query=="" and "Search apps..." or T.query,T.searchFocus)
+        button(280,5,60,"Apps");button(346,5,70,"Alerts");button(422,5,82,"Windows")
+    end
+    function T.tasks()
+        local tasks,seen={},{}
+        local function add(tab)
+            tab=tab or "chatrooms";if tab==false then tab="chatrooms" end
+            if tab=="menu" or tab=="windows" then return end
+            local entry=entryFor(tab)
+            if not entry or seen[tab] or state.disabled[tab] then return end
+            seen[tab]=true
+            local item={tab=tab,name=entry.name,entry=entry,running=true,active=C.tab()==tab or (tab=="chatrooms" and not C.tab())}
+            for i,win in ipairs(T.windows) do
+                if (win.tab or "chatrooms")==tab then item.window=i;item.active=C.tab()=="windows" and T.focus==i end
+            end
+            tasks[#tasks+1]=item
+        end
+        if C.tab()~="menu" and C.tab()~="windows" then add(C.tab()) end
+        for _,win in ipairs(T.windows) do add(win.tab) end
+        for _,tab in ipairs(C.backgroundApps and C.backgroundApps() or {}) do add(tab) end
+        return tasks
+    end
+    function T.taskLayout()
+        local running,items,byTab=T.tasks(),{},{}
+        for _,item in ipairs(running) do byTab[item.tab]=item end
+        for _,tab in ipairs(state.pins) do
+            local entry=entryFor(tab)
+            if entry and not state.disabled[tab] then
+                items[#items+1]=byTab[tab] or {tab=tab,name=entry.name,entry=entry}
+                byTab[tab]=nil
+            end
+        end
+        for _,item in ipairs(running) do if byTab[item.tab] then items[#items+1]=item;byTab[item.tab]=nil end end
+        local capacity=10
+        T.taskPage=math.max(0,math.min(T.taskPage or 0,math.max(0,math.ceil(#items/capacity)-1)))
+        return items,44,capacity,39
+    end
+    function T.drawTaskbar()
+        render.setColor(Color(24,27,34,248));render.drawRect(0,474,512,38)
+        render.setColor(Color(70,77,87));render.drawRect(0,474,512,1)
+        button(4,479,34,"OS",C.host.startOpen)
+        local tasks,left,capacity,width=T.taskLayout()
+        local start=T.taskPage*capacity+1
+        for i=start,math.min(#tasks,start+capacity-1) do
+            local item=tasks[i];local x=left+(i-start)*width
+            if item.active then render.setColor(theme().panel);render.drawRect(x,478,36,32) end
+            if C.icon then C.icon(item.entry,x+2,478) else text(x+3,487,item.name:sub(1,2)) end
+            if item.running then
+                render.setColor(item.active and theme().accent or theme().muted)
+                render.drawRect(x+5,508,26,2)
+            end
+        end
+        button(440,479,18,"<",false);button(460,479,18,">",false);button(482,479,26,"R",false)
+        local x,y=C.pointer()
+        if x and y and y>=474 and x>=left and x<434 then
+            local item=tasks[start+math.floor((x-left)/width)]
+            if item then
+                render.setColor(theme().panel);render.drawRect(12,447,488,24)
+                text(20,452,item.name..(item.running and " | Running" or " | Pinned shortcut"))
+            end
+        end
+    end
+    function T.taskbarClick(x,y,right)
+        if y<474 or (C.tab()~="menu" and C.tab()~="windows") then return false end
+        if x<40 then
+            if C.tab()~="menu" then C.open("menu") end
+            C.host.startOpen=not C.host.startOpen;return true
+        end
+        if x>=482 then C.open("menu");C.host.scan(true);return true end
+        if x>=440 then
+            local items,_,capacity=T.taskLayout()
+            if #items>capacity then T.taskPage=math.max(0,(T.taskPage or 0)+(x<460 and -1 or 1))
+            elseif C.tab()=="menu" and C.scrollDesktop then C.scrollDesktop(x<460 and -6 or 6) end
+            return true
+        end
+        local tasks,left,capacity,width=T.taskLayout()
+        if x<left or x>=434 then return true end
+        local item=tasks[T.taskPage*capacity+math.floor((x-left)/width)+1]
+        if not item then return true end
+        if right then T.pin(item.tab)
+        elseif item.window then
+            if C.tab()=="windows" then T.focusWindow(item.window) else T.focus=item.window;C.open("windows") end
+        else C.open(item.tab) end
+        return true
+    end
+    function T.desktopClick(x,y,right)
+        if T.taskbarClick(x,y,right) then return true end
+        if y<38 then
+            T.searchFocus=x<274
+            if x>=280 and x<340 then C.open("manager")
+            elseif x>=346 and x<416 then C.open("notifications")
+            elseif x>=422 then C.open("windows") end
+            return true
+        end
+        if y>=474 then return false end
+        local column,row=math.floor((x-8)/82),math.floor((y-38)/62)
+        if column<0 or column>=6 or row<0 or row>=7 or (x-8)%82>=76 or (y-38)%62>=60 then return false end
+        local index=((C.desktopTop() or 0)+column)*7+row+1
+        local entry=C.entries()[index]
+        if not entry then return true end
+        C.select(index)
+        if right then T.pin(entry.tab);return true end
+        T.searchFocus=false
+        if C.mouseHeld() then
+            T.drag={tab=entry.tab,x=x,y=y,index=index}
+        else C.open(entry.tab) end
+        return true
+    end
+    function T.desktopKey(key,enter,character)
+        if not T.searchFocus then return false end
+        if key==27 or key==169 then T.query="";T.searchFocus=false
+        elseif key==8 or key==127 then T.query=T.query:sub(1,-2)
+        elseif enter then
+            local entry=C.entries()[C.selection()]
+            if entry then T.searchFocus=false;C.open(entry.tab) end
+            return true
+        elseif key==17 or key==18 or key==19 or key==20 then return false
+        elseif character and #T.query<32 then T.query=T.query..character
+        else return true end
+        T.applyOrder();return true
+    end
+    local function managerList() return T.all end
+    function T.managerAction(action)
+        local entry=managerList()[T.selected]
+        if not entry then return end
+        local app=C.host.installed[entry.tab:sub(1,4)=="mos:" and entry.tab:sub(5) or ""]
+        if action=="pin" then T.pin(entry.tab)
+        elseif action=="open" then C.open(entry.tab)
+        elseif not app then T.message="Built-in app: use Open or Pin."
+        elseif action=="disable" then
+            state.disabled[entry.tab]=not state.disabled[entry.tab] or nil
+            if state.disabled[entry.tab] then
+                if C.unloadApp then C.unloadApp(app.id) end
+                for i=#T.windows,1,-1 do if T.windows[i].tab==entry.tab then T.closeWindow(i) end end
+            end
+            save("maxwellos_desktop.json",state);T.applyOrder()
+        elseif action=="reload" then
+            C.host.active=app;C.host.reloadActive();C.host.switch(nil)
+            C.rebuild();T.message="Reload requested for "..entry.name
+        end
+    end
+    function T.drawManager()
+        text(22,84,"App Manager",theme().accent)
+        T.top=math.max(1,math.min(T.top,T.selected))
+        if T.selected>T.top+6 then T.top=T.selected-6 end
+        for i=T.top,math.min(#T.all,T.top+6) do
+            local entry=T.all[i]
+            local app=entry.tab:sub(1,4)=="mos:" and C.host.installed[entry.tab:sub(5)]
+            local status=state.disabled[entry.tab] and "Disabled" or (app and (app.error and "Error" or (app.waitingCompanions and "Loading" or "Installed")) or "Built-in")
+            button(20,110+(i-T.top)*28,472,entry.name.." | "..status,i==T.selected)
+        end
+        local entry=T.all[T.selected]
+        local app=entry and entry.tab:sub(1,4)=="mos:" and C.host.installed[entry.tab:sub(5)]
+        if app then
+            local count=0;for _ in pairs(app.dependencies or {}) do count=count+1 end
+            if T.checkedApp~=app or timer.curtime()>=(T.nextFileCheck or 0) then
+                T.checkedApp,T.nextFileCheck,T.fileStatus=app,timer.curtime()+5,nil
+                for path,source in pairs(app.dependencies or {}) do
+                    local ok,current=pcall(C.host.read,path)
+                    if not ok or current==nil then T.fileStatus="Missing: "..path;break
+                    elseif current~=source then T.fileStatus="File changed; Reload to apply." end
+                end
+            end
+            text(22,318,"Dependencies: "..count.." | "..(T.fileStatus or app.companionError or app.error or (app.api.lastReply and (app.api.lastReply.ok and "Last request OK" or "Last request failed") or "No companion reply yet")))
+            text(22,343,app.path,theme().muted)
+            local companions=0;for _ in pairs(app.autoCompanions or {}) do companions=companions+1 end
+            text(22,365,"Companion modules: "..companions..(app.waitingCompanions and " | Waiting for install" or ""),theme().muted)
+        end
+        for i,label in ipairs({"Open","Reload",entry and state.disabled[entry.tab] and "Enable" or "Disable","Pin/Unpin"}) do button(20+(i-1)*120,383,114,label) end
+        text(22,431,T.message~="" and T.message or "Arrows select; Enter opens. R reloads, D disables, P pins.",theme().muted)
+    end
+    function T.drawToast()
+        if not C.running() or state.dnd or T.inWindowRender or not T.toast or timer.curtime()>=(T.toastUntil or 0) then return end
+        render.setColor(theme().panel);render.drawRect(258,42,246,54)
+        text(266,49,T.toast.title:sub(1,28),theme().accent)
+        text(266,72,T.toast.body:sub(1,32))
+    end
+    function T.drawNotifications()
+        text(22,84,"Notification Center",theme().accent)
+        button(22,112,222,state.dnd and "Do Not Disturb: ON" or "Do Not Disturb: OFF",state.dnd)
+        button(262,112,222,"Clear notifications")
+        T.top=math.max(1,math.min(T.top,math.max(1,#T.notes-3)))
+        for i=T.top,math.min(#T.notes,T.top+3) do
+            local y=157+(i-T.top)*67
+            text(24,y,T.notes[i].title,theme().accent)
+            local lines=C.wrap(T.notes[i].body,454)
+            for n=1,math.min(2,#lines) do text(24,y+20+(n-1)*18,lines[n]) end
+        end
+        if #T.notes==0 then text(24,180,"No notifications yet.",theme().muted) end
+        text(22,449,"Up/Down scrolls | D toggles quiet mode | C clears",theme().muted)
+    end
+    local fixedFiles={"maxwellos_profile.txt","maxwellos_wallpaper.txt","maxwellnet_bookmarks.json","maxwellos_desktop.json","maxwellos_notifications.json"}
+    for i=1,5 do fixedFiles[#fixedFiles+1]=i==1 and "maxwellos_painting.txt" or "maxwellos_painting_"..i..".txt" end
+    local function permittedFile(name)
+        for _,fixed in ipairs(fixedFiles) do if name==fixed then return true end end
+        if #name>100 or name:sub(1,7)~="mosapp_" or name:sub(-4)~=".txt" then return false end
+        for i=8,#name-4 do
+            local byte=name:byte(i)
+            if not ((byte>=48 and byte<=57) or (byte>=65 and byte<=90) or (byte>=97 and byte<=122) or byte==45 or byte==95) then return false end
+        end
+        return #name>12
+    end
+    function T.exportProfile()
+        local ok,err=pcall(function()
+            local data={format="MaxwellOS profile 1",profile=C.profile(),files={}}
+            local names={};for _,name in ipairs(fixedFiles) do names[#names+1]=name end
+            local extra=file.find("mosapp_*.txt")
+            for i=1,math.min(type(extra)=="table" and #extra or 0,128) do names[#names+1]=extra[i] end
+            local bytes=0
+            for _,name in ipairs(names) do
+                if permittedFile(name) then
+                    local contents=file.read(name)
+                    if contents then
+                        assert(#contents<=32768,"One save exceeds 32768 bytes")
+                        bytes=bytes+#contents;assert(bytes<=524288,"Profile exceeds 512 KB")
+                        data.files[name]=contents
+                    end
+                end
+            end
+            file.write("maxwellos_profile_export.json",json.encode(data))
+        end)
+        T.message=ok and "Exported sf_filedata/maxwellos_profile_export.json" or clean(err,90)
+    end
+    function T.importProfile()
+        if C.room()~="" then T.message="Leave the chatroom before importing a profile.";return end
+        local data=readJSON("maxwellos_profile_export.json",1048576)
+        if not data or data.format~="MaxwellOS profile 1" or type(data.files)~="table" or not C.validateProfile(data.profile) then T.message="Profile export is missing or invalid.";return end
+        local ok,err=pcall(function()
+            local total,count=0,0
+            for name,value in pairs(data.files) do
+                assert(type(name)=="string" and permittedFile(name) and type(value)=="string" and #value<=32768,"Invalid profile file")
+                count=count+1;total=total+#value
+                assert(count<=140 and total<=524288,"Profile exceeds import limits")
+            end
+            local backup={}
+            for name in pairs(data.files) do backup[name]=file.read(name) or false end
+            file.write("maxwellos_profile_import_backup.json",json.encode(backup))
+            local written={}
+            local saved,problem=pcall(function()
+                for name,value in pairs(data.files) do file.write(name,value);written[#written+1]=name end
+            end)
+            if not saved then
+                for _,name in ipairs(written) do
+                    if backup[name] then pcall(file.write,name,backup[name]) else pcall(file.delete,name) end
+                end
+                error(problem)
+            end
+            C.applyProfile(data.profile);T.loadSettings();T.applyOrder()
+        end)
+        T.message=ok and "Profile imported. Previous files backed up in sf_filedata." or clean(err,90)
+    end
+    function T.drawProfile()
+        text(22,85,"Profile Transfer",theme().accent)
+        text(22,128,"Includes colors, name, desktop layout, website favorites,")
+        text(22,151,"wallpaper selection, five Paint slots and app saves.")
+        text(22,187,"The wallpaper image and installed app source stay separate.",theme().muted)
+        button(22,230,462,"Export to maxwellos_profile_export.json")
+        button(22,275,462,"Import that file (leave your chatroom first)")
+        text(22,330,"Copy the export JSON to another player's sf_filedata folder.",theme().muted)
+        for i,line in ipairs(C.wrap(T.message,458)) do if i<=4 then text(22,374+(i-1)*20,line) end end
+        text(22,464,"E exports | I imports",theme().muted)
+    end
+    T.dashboard={values={},labels={},outputs={}}
+    function T.requestDashboard(index,value)
+        if net.getBytesLeft()<64 then T.message="Connection busy.";return end
+        net.start("mos_dashboard_request");net.writeBool(index~=nil)
+        if index then net.writeUInt(index,3);net.writeFloat(value) end
+        net.send()
+    end
+    net.receive("mos_dashboard_state",function()
+        for i=1,4 do T.dashboard.values[i]=net.readFloat();T.dashboard.labels[i]=net.readString();T.dashboard.outputs[i]=net.readFloat() end
+    end)
+    function T.drawDashboard()
+        text(22,84,"Wire Dashboard",theme().accent)
+        for i=1,4 do
+            local y=120+(i-1)*70
+            text(24,y,T.dashboard.labels[i] or "Input "..i)
+            text(24,y+23,tostring(T.dashboard.values[i] or 0),theme().muted)
+            button(260,y,224,"Control "..i..": "..tostring(T.dashboard.outputs[i] or 0),i==T.selected)
+        end
+        text(22,418,"Click a control to toggle its Wire output between 0 and 1.",theme().muted)
+        text(22,445,"Type a number; Enter sets selected output: "..(T.number or ""),theme().accent)
+    end
+    function T.paintBegin()
+        local p=C.paint
+        local before=p.encode()
+        if T.undo[#T.undo]~=before then T.undo[#T.undo+1]=before;if #T.undo>20 then table.remove(T.undo,1) end end
+        T.redo={}
+    end
+    function T.paintHistory(redo)
+        local source,destination=redo and T.redo or T.undo,redo and T.undo or T.redo
+        local previous=table.remove(source)
+        if not previous then return end
+        destination[#destination+1]=C.paint.encode()
+        C.paint.rows,C.paint.runs=C.paint.decode(previous)
+        C.paint.dragging=false;T.shapeStart=nil
+    end
+    function T.paintPoint(x,y)
+        if T.paintTool~="line" and T.paintTool~="rect" then return false end
+        if not T.shapeStart then T.shapeStart={x,y};return true end
+        T.paintBegin()
+        local a=T.shapeStart;T.shapeStart=nil
+        local function line(x0,y0,x1,y1)
+            local dx,dy=math.abs(x1-x0),-math.abs(y1-y0)
+            local sx,sy=x0<x1 and 1 or -1,y0<y1 and 1 or -1
+            local err=dx+dy
+            while true do
+                C.paint.pixel(x0,y0);if x0==x1 and y0==y1 then break end
+                local twice=err*2
+                if twice>=dy then err=err+dy;x0=x0+sx end
+                if twice<=dx then err=err+dx;y0=y0+sy end
+            end
+        end
+        if T.paintTool=="rect" then
+            line(a[1],a[2],x,a[2]);line(x,a[2],x,y);line(x,y,a[1],y);line(a[1],y,a[1],a[2])
+        else line(a[1],a[2],x,y) end
+        return true
+    end
+    function T.paintKey(key)
+        if C.paint.menu then return false end
+        if key==102 or key==70 then T.paintTool="brush";T.shapeStart=nil;return false end
+        if key==122 or key==90 then T.paintHistory(false)
+        elseif key==121 or key==89 then T.paintHistory(true)
+        elseif key==105 or key==73 then T.paintTool="line";C.paint.bucket=false;T.shapeStart=nil
+        elseif key==113 or key==81 then T.paintTool="rect";C.paint.bucket=false;T.shapeStart=nil
+        elseif key==112 or key==80 then T.paintTool="brush";C.paint.bucket=false;T.shapeStart=nil
+        else return false end
+        return true
+    end
+    function T.paintClick(x,y)
+        if C.paint.menu then return false end
+        if x>=16 and x<50 and y>=340 and y<384 then T.paintTool="brush";T.shapeStart=nil;return false end
+        if x>=16 and x<50 and y>=80 and y<270 then
+            local tool=math.floor((y-80)/38)+1
+            if tool==1 then T.paintHistory(false)
+            elseif tool==2 then T.paintHistory(true)
+            else T.paintTool=({[3]="brush",[4]="line",[5]="rect"})[tool];C.paint.bucket=false;T.shapeStart=nil end
+            return true
+        end
+        return false
+    end
+    function T.drawPaintTools()
+        if C.paint.menu then return end
+        for i,name in ipairs({"Z","Y","P","I","Q"}) do button(16,80+(i-1)*38,34,name,({[3]="brush",[4]="line",[5]="rect"})[i]==T.paintTool) end
+        if T.shapeStart then text(18,461,"Select the second corner / endpoint.",theme().accent) end
+    end
+    function T.openWindow(tab)
+        if #T.windows>=2 then T.message="Close a window first (two live windows).";return end
+        if tab=="chatrooms" then tab=false end
+        local allowed=tab==false or tab=="calculator" or tab=="website" or tab=="files" or (type(tab)=="string" and tab:sub(1,4)=="mos:")
+        if not allowed then T.message="Window apps: Chatrooms, Calculator, Websites, Files and installed apps.";return end
+        for i,win in ipairs(T.windows) do if win.tab==tab then T.focusWindow(i);return end end
+        T.nextWindow=T.nextWindow+1
+        T.windows[#T.windows+1]={tab=tab,x=18+(#T.windows)*155,y=112+(#T.windows)*42,w=292,h=294,target="mos_window_"..T.nextWindow}
+        T.focusWindow(#T.windows)
+    end
+    function T.focusWindow(index)
+        T.focus=index
+        local win=T.windows[index]
+        if win then C.activateWindow(win.tab) end
+    end
+    function T.closeWindow(index)
+        local win=table.remove(T.windows,index)
+        if win and render.renderTargetExists(win.target) then render.destroyRenderTarget(win.target) end
+        T.focus=0
+        if #T.windows>0 then
+            if C.tab()=="windows" then T.focusWindow(#T.windows) else T.focus=#T.windows end
+        else C.host.switch(nil);if C.stopWebsite then C.stopWebsite() end end
+    end
+    function T.webVisible()
+        if C.tab()~="windows" then return false end
+        for _,win in ipairs(T.windows) do if win.tab=="website" then return true end end
+        return false
+    end
+    function T.windowOptions()
+        local choices={}
+        for _,entry in ipairs(T.all) do
+            if entry.tab=="calculator" or entry.tab=="chatrooms" or entry.tab=="website" or entry.tab=="files" or entry.tab:sub(1,4)=="mos:" then
+                if not state.disabled[entry.tab] then choices[#choices+1]=entry end
+            end
+        end
+        return choices
+    end
+    function T.drawWindows()
+        if T.windowPicker then
+            local choices=T.windowOptions()
+            T.windowPick=math.max(1,math.min(T.windowPick or 1,#choices))
+            local first=math.max(1,T.windowPick-6)
+            text(24,85,"Choose a window app (Escape cancels)",theme().accent)
+            for i=first,math.min(#choices,first+6) do button(24,122+(i-first)*39,464,choices[i].name,i==T.windowPick) end
+            return
+        end
+        button(16,80,114,"+ Calculator");button(138,80,114,"+ Chatrooms");button(260,80,114,"+ Website");button(382,80,114,"+ App...")
+        local order={}
+        for i=1,#T.windows do if i~=T.focus then order[#order+1]=i end end
+        if T.windows[T.focus] then order[#order+1]=T.focus end
+        for _,i in ipairs(order) do
+            local win=T.windows[i]
+            render.setColor(theme().panel);render.drawRect(win.x,win.y,win.w,win.h)
+            render.setColor(i==T.focus and theme().accent or theme().muted);render.drawRect(win.x,win.y,win.w,24)
+            local entry=entryFor(win.tab==false and "chatrooms" or win.tab)
+            text(win.x+5,win.y+5,entry and entry.name:sub(1,22) or "Chatrooms",theme().background)
+            text(win.x+win.w-39,win.y+5,"[] X",theme().background)
+            if render.renderTargetExists(win.target) then
+                render.setColor(Color(255,255,255));render.setRenderTargetTexture(win.target)
+                render.drawTexturedRectUV(win.x+2,win.y+26,win.w-4,win.h-28,0,0,0.5,0.5);render.setMaterial()
+            else text(win.x+8,win.y+50,win.error or "Preparing window...") end
+        end
+        if #T.windows==0 then text(24,155,"Open two apps above. Drag title bars; [] opens full-screen.",theme().muted) end
+    end
+    hook.add("renderoffscreen","maxwellos_app_windows",function()
+        if C.tab()~="windows" or not C.running() then return end
+        if not hasPermission("render.offscreen") then T.message="Grant offscreen-render permission for app windows.";return end
+        if timer.curtime()<(T.nextFrame or 0) then return end
+        T.nextFrame=timer.curtime()+0.125
+        for _,win in ipairs(T.windows) do
+            if not win.error and not (type(win.tab)=="string" and win.tab:sub(1,4)=="mos:" and win~=T.windows[T.focus]) then
+                local ok,err=pcall(function()
+                    if not render.renderTargetExists(win.target) then render.createRenderTarget(win.target) end
+                    render.selectRenderTarget(win.target);render.clear(theme().background)
+                    C.renderWindow(win.tab)
+                end)
+                render.selectRenderTarget()
+                if not ok then win.error=clean(err,90);T.notify("Window error",win.error) end
+            end
+        end
+    end)
+    function T.windowClick(x,y,right)
+        if T.windowPicker then
+            local choices=T.windowOptions();local first=math.max(1,(T.windowPick or 1)-6)
+            if y>=122 and y<395 then
+                local entry=choices[first+math.floor((y-122)/39)]
+                if entry then T.windowPicker=false;T.openWindow(entry.tab) end
+            end
+            return
+        end
+        if y>=80 and y<110 then
+            if x<138 then T.openWindow("calculator")
+            elseif x<260 then T.openWindow(false)
+            elseif x<382 then T.openWindow("website")
+            else T.windowPicker=true;T.windowPick=1 end
+            return
+        end
