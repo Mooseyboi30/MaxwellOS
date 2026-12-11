@@ -37,6 +37,8 @@ return function(saved)
         s.seen=timer.curtime();values=type(values)=="table" and values or {}
         if action~="poll" and action~="leave" then if timer.curtime()<(s.nextAction or 0) then action="poll" else s.nextAction=timer.curtime()+0.15 end end
         local admin=user==owner()
+        s.notice=nil
+        if action=="new" and admin and #rooms>=6 then s.notice="Six servers saved. Open a server and use Edit server to delete one first." end
         s.history=s.history or 0;s.compose=s.compose or 0;s.listPage=s.listPage or 0
         if action=="leave" or action=="room_leave" then leave(s)
         elseif action=="new" and admin and #rooms<6 then s.view="create";s.confirm=nil
@@ -65,16 +67,16 @@ return function(saved)
             local message=clean(values.message,90)
             if message~="" then local r=rooms[s.room];r.messages[#r.messages+1]=clean(user:getName(),24)..": "..message;if #r.messages>8 then table.remove(r.messages,1) end;s.nextMessage=timer.curtime()+0.75;service.dirty=true;s.compose=s.compose+1;s.history=0 end
         end
-        local p={title="Chatrooms",commands={},buttons={},inputs={}};local r=rooms[s.room]
+        local p={title="Chatrooms",message=s.notice or "",commands={},buttons={},inputs={}};local r=rooms[s.room]
         box(p,0,0,480,320,"base")
         if admin and (s.view=="create" or (r and s.view=="edit")) then
             local editing=s.view=="edit";p.form=editing and "edit_"..s.room or "create"
             box(p,12,12,456,296,"panel");box(p,12,12,4,42,"accent")
             text(p,28,22,editing and "Server settings" or "Create a server",320)
-            text(p,28,48,editing and "Update the details people see when joining." or "Give your community a place to talk.",416,34,"muted")
-            text(p,28,88,"SERVER NAME",416,20,"accent");field(p,28,112,424,"Name (up to 28 characters)","name",editing and r.name or "")
-            text(p,28,154,"DESCRIPTION",416,20,"accent");field(p,28,178,424,"What is this server for?","description",editing and r.description or "")
-            button(p,28,226,editing and 200 or 274,editing and "Save changes" or "Create server",editing and "save" or "create")
+            text(p,28,48,editing and "Change your server details, then Save changes." or "Enter a name below, then click Create and open.",416,34,"muted")
+            text(p,28,88,editing and "SERVER NAME" or "1. SERVER NAME",416,20,"accent");field(p,28,112,424,"Name (up to 28 characters)","name",editing and r.name or "")
+            text(p,28,154,editing and "DESCRIPTION" or "2. DESCRIPTION (OPTIONAL)",416,20,"accent");field(p,28,178,424,"What is this server for?","description",editing and r.description or "")
+            button(p,28,226,editing and 200 or 274,editing and "Save changes" or "Create and open",editing and "save" or "create")
             button(p,editing and 240 or 314,226,editing and 212 or 138,"Cancel","cancel")
             if editing then
                 button(p,28,268,200,"Clear history","clear");button(p,240,268,212,"Delete server","delete")
@@ -94,8 +96,9 @@ return function(saved)
                 if i==s.room then box(p,6,40+(i-1)*30,132,28,"accent") end
                 button(p,10,42+(i-1)*30,124,(i==s.room and "> " or "")..short(room.name,16),"join",{room=i})
             end
-            if admin then button(p,10,244,124,"Settings","edit") end
-            button(p,10,282,124,"All servers","room_leave")
+            if admin and #rooms<6 then button(p,10,220,124,"Create server","new") end
+            if admin then button(p,10,250,124,"Edit server","edit") end
+            button(p,10,282,124,"Server list","room_leave")
             text(p,158,12,r.name,310,22);text(p,158,38,short(r.description~="" and r.description or "A place to talk together.",46),310,20,"muted")
             s.history=math.min(s.history,math.max(0,math.ceil(#r.messages/2)-1))
             local finish=math.max(0,#r.messages-s.history*2);local first=math.max(1,finish-1)
@@ -114,8 +117,9 @@ return function(saved)
             field(p,154,282,238,"Write a message...","message");button(p,400,284,74,"Send","send")
         else
             p.form="servers";s.listPage=math.min(s.listPage,math.max(0,math.ceil(#rooms/3)-1))
-            text(p,16,12,"Your community",286,22);text(p,16,38,admin and "Choose a server or make a new one." or "Find a conversation and join in.",320,20,"muted")
-            if admin and #rooms<6 then button(p,332,14,132,"New server","new") end
+            text(p,16,12,admin and "My servers" or "Join a server",236,22)
+            text(p,16,38,admin and "Create a server above, or join one below." or "Use Create server above to host your own.",448,34,"muted")
+            if admin and #rooms<6 then button(p,252,10,212,"Create server","new") end
             if #rooms==0 then
                 box(p,16,88,448,156,"panel");text(p,36,112,"A fresh start",408,22,"accent")
                 text(p,36,148,admin and "Create your first server to start chatting. Its details and recent messages will be saved for you." or "No servers yet. The host can create one here.",396,68,"muted")

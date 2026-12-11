@@ -3,7 +3,7 @@
 return {
     id="rework_chatrooms",
     name="Chatrooms",
-    version="1.1",
+    version="1.2",
     service="chatrooms",
     site="Chatrooms",
     route="chatrooms",
