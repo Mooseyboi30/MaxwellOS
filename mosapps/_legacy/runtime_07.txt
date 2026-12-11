@@ -385,7 +385,8 @@ if CLIENT then
     poweredOn=true;startupUntil=0
     local active="calculator"
     local function select(tab)
-        gameTab=tab=="chatrooms" and nil or tab
+        gameTab=tab
+        if tab=="chatrooms" or (room=="" and (MULTIPLAYER_TABS[tab] or tab=="payments" or tab=="contracts")) then gameTab=nil end
     end
     return {
         focus=function(tab)
@@ -396,7 +397,7 @@ if CLIENT then
             local previous=gameTab;select(tab)
             render.setColor(background);render.drawRect(0,0,512,512)
             if room=="" and (MULTIPLAYER_TABS[tab] or tab=="payments" or tab=="contracts") then
-                label(20,90,"Open Chatrooms (Classic) and join a room first.",ink,smallFont)
+                PHONE.baseDrawComputerScreen()
                 gameTab=previous;return
             end
             if tab=="chatrooms" then PHONE.baseDrawComputerScreen()

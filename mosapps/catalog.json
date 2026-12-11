@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "release": "2.5",
+  "release": "2.6",
   "packages": {
     "classic_runtime": {
       "files": [
@@ -36,8 +36,8 @@
         },
         {
           "path": "_legacy/runtime_07.txt",
-          "bytes": 19573,
-          "crc": "3231263518"
+          "bytes": 19629,
+          "crc": "2013924302"
         }
       ]
     }
@@ -56,54 +56,6 @@
           "path": "classic_music.txt",
           "bytes": 617,
           "crc": "1393957432"
-        }
-      ]
-    },
-    {
-      "id": "classic_chatrooms",
-      "name": "Chatrooms (Classic)",
-      "description": "Classic MaxwellOS app. Shared compatibility runtime; room features use the original chatroom server.",
-      "entry": "classic_chatrooms.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_chatrooms.txt",
-          "bytes": 652,
-          "crc": "4223307547"
-        }
-      ]
-    },
-    {
-      "id": "classic_website",
-      "name": "Website Viewer (Classic)",
-      "description": "Classic MaxwellOS app. Shared compatibility runtime; room features use the original chatroom server.",
-      "entry": "classic_website.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_website.txt",
-          "bytes": 641,
-          "crc": "195963085"
-        }
-      ]
-    },
-    {
-      "id": "classic_calculator",
-      "name": "Calculator",
-      "description": "Classic MaxwellOS app. Shared compatibility runtime; room features use the original chatroom server.",
-      "entry": "classic_calculator.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_calculator.txt",
-          "bytes": 651,
-          "crc": "3367709167"
         }
       ]
     },
@@ -172,22 +124,6 @@
       ]
     },
     {
-      "id": "classic_paint",
-      "name": "Paint",
-      "description": "Classic MaxwellOS app. Shared compatibility runtime; room features use the original chatroom server.",
-      "entry": "classic_paint.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_paint.txt",
-          "bytes": 606,
-          "crc": "2739620814"
-        }
-      ]
-    },
-    {
       "id": "classic_files",
       "name": "Files",
       "description": "Classic MaxwellOS app. Shared compatibility runtime; room features use the original chatroom server.",
@@ -200,22 +136,6 @@
           "path": "classic_files.txt",
           "bytes": 606,
           "crc": "12398291"
-        }
-      ]
-    },
-    {
-      "id": "classic_maker",
-      "name": "Website Maker",
-      "description": "Classic MaxwellOS app. Shared compatibility runtime; room features use the original chatroom server.",
-      "entry": "classic_maker.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_maker.txt",
-          "bytes": 614,
-          "crc": "1091319928"
         }
       ]
     },
@@ -248,22 +168,6 @@
           "path": "classic_squadron.txt",
           "bytes": 638,
           "crc": "2985285383"
-        }
-      ]
-    },
-    {
-      "id": "classic_tic",
-      "name": "Tic-Tac-Toe",
-      "description": "Classic MaxwellOS app. Shared compatibility runtime; room features use the original chatroom server.",
-      "entry": "classic_tic.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_tic.txt",
-          "bytes": 596,
-          "crc": "3382133893"
         }
       ]
     },
@@ -332,22 +236,6 @@
       ]
     },
     {
-      "id": "classic_manager",
-      "name": "App Manager",
-      "description": "Classic MaxwellOS app. Shared compatibility runtime; room features use the original chatroom server.",
-      "entry": "classic_manager.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_manager.txt",
-          "bytes": 628,
-          "crc": "3585452452"
-        }
-      ]
-    },
-    {
       "id": "classic_notifications",
       "name": "Notifications",
       "description": "Classic MaxwellOS app. Shared compatibility runtime; room features use the original chatroom server.",
@@ -396,38 +284,6 @@
       ]
     },
     {
-      "id": "classic_windows",
-      "name": "Windows",
-      "description": "Classic MaxwellOS app. Shared compatibility runtime; room features use the original chatroom server.",
-      "entry": "classic_windows.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_windows.txt",
-          "bytes": 624,
-          "crc": "2260834874"
-        }
-      ]
-    },
-    {
-      "id": "classic_settings",
-      "name": "Settings",
-      "description": "Classic MaxwellOS app. Shared compatibility runtime; room features use the original chatroom server.",
-      "entry": "classic_settings.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_settings.txt",
-          "bytes": 633,
-          "crc": "4119917638"
-        }
-      ]
-    },
-    {
       "id": "classic_credits",
       "name": "Credits",
       "description": "Classic MaxwellOS app. Shared compatibility runtime; room features use the original chatroom server.",
@@ -471,6 +327,19 @@
           "path": "rework_tic_tac_toe.txt",
           "bytes": 288,
           "crc": "2650344443"
+        }
+      ]
+    },
+    {
+      "id": "website_maker",
+      "name": "Website Maker",
+      "description": "Standalone website editor with pages, previews, saved projects and API 3 chip export.",
+      "entry": "website_maker.txt",
+      "files": [
+        {
+          "path": "website_maker.txt",
+          "bytes": 11262,
+          "crc": "1484910427"
         }
       ]
     },
