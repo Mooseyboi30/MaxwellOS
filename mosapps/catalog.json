@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "release": "3.1",
+  "release": "3.2",
   "packages": {
     "classic_runtime": {
       "files": [
@@ -59,9 +59,17 @@
       "files": [
         {
           "path": "classic_music.txt",
-          "bytes": 866,
-          "crc": "3559339258",
+          "bytes": 1241,
+          "crc": "3382991781",
           "previous": [
+            {
+              "bytes": 1239,
+              "crc": "1136290753"
+            },
+            {
+              "bytes": 866,
+              "crc": "3559339258"
+            },
             {
               "bytes": 617,
               "crc": "1393957432"
@@ -81,9 +89,17 @@
       "files": [
         {
           "path": "classic_hud.txt",
-          "bytes": 824,
-          "crc": "1081195661",
+          "bytes": 1168,
+          "crc": "2078032471",
           "previous": [
+            {
+              "bytes": 1166,
+              "crc": "2914166664"
+            },
+            {
+              "bytes": 824,
+              "crc": "1081195661"
+            },
             {
               "bytes": 588,
               "crc": "2948519828"
@@ -102,9 +118,17 @@
       "files": [
         {
           "path": "classic_payments.txt",
-          "bytes": 869,
-          "crc": "3021176386",
+          "bytes": 1233,
+          "crc": "2172733254",
           "previous": [
+            {
+              "bytes": 1231,
+              "crc": "1185558412"
+            },
+            {
+              "bytes": 869,
+              "crc": "3021176386"
+            },
             {
               "bytes": 633,
               "crc": "1082461619"
@@ -123,9 +147,17 @@
       "files": [
         {
           "path": "classic_contracts.txt",
-          "bytes": 876,
-          "crc": "4231006664",
+          "bytes": 1284,
+          "crc": "2346380633",
           "previous": [
+            {
+              "bytes": 1282,
+              "crc": "1448597120"
+            },
+            {
+              "bytes": 876,
+              "crc": "4231006664"
+            },
             {
               "bytes": 642,
               "crc": "543507113"
@@ -144,9 +176,17 @@
       "files": [
         {
           "path": "classic_changelog.txt",
-          "bytes": 883,
-          "crc": "3728871992",
+          "bytes": 1285,
+          "crc": "2874506245",
           "previous": [
+            {
+              "bytes": 1283,
+              "crc": "1833930667"
+            },
+            {
+              "bytes": 883,
+              "crc": "3728871992"
+            },
             {
               "bytes": 642,
               "crc": "831989452"
@@ -165,9 +205,17 @@
       "files": [
         {
           "path": "classic_files.txt",
-          "bytes": 845,
-          "crc": "275056748",
+          "bytes": 1224,
+          "crc": "3259226287",
           "previous": [
+            {
+              "bytes": 1222,
+              "crc": "3487138083"
+            },
+            {
+              "bytes": 845,
+              "crc": "275056748"
+            },
             {
               "bytes": 606,
               "crc": "12398291"
@@ -187,9 +235,17 @@
       "files": [
         {
           "path": "classic_squadron.txt",
-          "bytes": 880,
-          "crc": "3889534710",
+          "bytes": 1347,
+          "crc": "534278521",
           "previous": [
+            {
+              "bytes": 1345,
+              "crc": "2994680934"
+            },
+            {
+              "bytes": 880,
+              "crc": "3889534710"
+            },
             {
               "bytes": 638,
               "crc": "2985285383"
@@ -208,9 +264,17 @@
       "files": [
         {
           "path": "classic_mines.txt",
-          "bytes": 859,
-          "crc": "2386842895",
+          "bytes": 1200,
+          "crc": "790883504",
           "previous": [
+            {
+              "bytes": 1198,
+              "crc": "2329144793"
+            },
+            {
+              "bytes": 859,
+              "crc": "2386842895"
+            },
             {
               "bytes": 612,
               "crc": "3690605594"
@@ -229,9 +293,17 @@
       "files": [
         {
           "path": "classic_notifications.txt",
-          "bytes": 926,
-          "crc": "1149034330",
+          "bytes": 1303,
+          "crc": "3824931581",
           "previous": [
+            {
+              "bytes": 1301,
+              "crc": "370168776"
+            },
+            {
+              "bytes": 926,
+              "crc": "1149034330"
+            },
             {
               "bytes": 678,
               "crc": "1790524315"
@@ -250,9 +322,17 @@
       "files": [
         {
           "path": "classic_profile.txt",
-          "bytes": 887,
-          "crc": "1823452645",
+          "bytes": 1329,
+          "crc": "3931319867",
           "previous": [
+            {
+              "bytes": 1327,
+              "crc": "2439423434"
+            },
+            {
+              "bytes": 887,
+              "crc": "1823452645"
+            },
             {
               "bytes": 633,
               "crc": "1273631652"
@@ -271,9 +351,17 @@
       "files": [
         {
           "path": "classic_dashboard.txt",
-          "bytes": 899,
-          "crc": "826120289",
+          "bytes": 1281,
+          "crc": "1160046447",
           "previous": [
+            {
+              "bytes": 1279,
+              "crc": "1390124187"
+            },
+            {
+              "bytes": 899,
+              "crc": "826120289"
+            },
             {
               "bytes": 647,
               "crc": "2185905000"
@@ -292,9 +380,17 @@
       "files": [
         {
           "path": "classic_credits.txt",
-          "bytes": 871,
-          "crc": "3584950030",
+          "bytes": 1222,
+          "crc": "3778497329",
           "previous": [
+            {
+              "bytes": 1220,
+              "crc": "799878762"
+            },
+            {
+              "bytes": 871,
+              "crc": "3584950030"
+            },
             {
               "bytes": 624,
               "crc": "1443272920"
@@ -310,9 +406,17 @@
       "files": [
         {
           "path": "rework_chatrooms.txt",
-          "bytes": 827,
-          "crc": "512655627",
+          "bytes": 1172,
+          "crc": "521154796",
           "previous": [
+            {
+              "bytes": 1170,
+              "crc": "648058624"
+            },
+            {
+              "bytes": 827,
+              "crc": "512655627"
+            },
             {
               "bytes": 754,
               "crc": "3446842906"
@@ -368,9 +472,17 @@
       "files": [
         {
           "path": "rework_tic_tac_toe.txt",
-          "bytes": 610,
-          "crc": "391518314",
+          "bytes": 1019,
+          "crc": "2827628782",
           "previous": [
+            {
+              "bytes": 1017,
+              "crc": "2077350052"
+            },
+            {
+              "bytes": 610,
+              "crc": "391518314"
+            },
             {
               "bytes": 601,
               "crc": "1083620114"
@@ -409,9 +521,17 @@
       "files": [
         {
           "path": "website_maker.txt",
-          "bytes": 11730,
-          "crc": "3368825741",
+          "bytes": 12193,
+          "crc": "2093262190",
           "previous": [
+            {
+              "bytes": 12191,
+              "crc": "3205070087"
+            },
+            {
+              "bytes": 11730,
+              "crc": "3368825741"
+            },
             {
               "bytes": 11262,
               "crc": "1484910427"
@@ -428,9 +548,17 @@
       "files": [
         {
           "path": "counter.txt",
-          "bytes": 2250,
-          "crc": "369796155",
+          "bytes": 2629,
+          "crc": "1880077183",
           "previous": [
+            {
+              "bytes": 2627,
+              "crc": "4283883968"
+            },
+            {
+              "bytes": 2250,
+              "crc": "369796155"
+            },
             {
               "bytes": 2057,
               "crc": "3172797556"
@@ -451,8 +579,18 @@
         },
         {
           "path": "paint.txt",
-          "bytes": 264,
-          "crc": "1812775137"
+          "bytes": 670,
+          "crc": "1037990332",
+          "previous": [
+            {
+              "bytes": 668,
+              "crc": "3091904165"
+            },
+            {
+              "bytes": 264,
+              "crc": "1812775137"
+            }
+          ]
         }
       ],
       "boot": true
@@ -469,8 +607,18 @@
         },
         {
           "path": "calculator.txt",
-          "bytes": 240,
-          "crc": "1711194037"
+          "bytes": 730,
+          "crc": "556243691",
+          "previous": [
+            {
+              "bytes": 728,
+              "crc": "3612346052"
+            },
+            {
+              "bytes": 240,
+              "crc": "1711194037"
+            }
+          ]
         }
       ],
       "boot": true
@@ -482,8 +630,18 @@
       "files": [
         {
           "path": "settings.txt",
-          "bytes": 242,
-          "crc": "529938473"
+          "bytes": 669,
+          "crc": "1568716306",
+          "previous": [
+            {
+              "bytes": 667,
+              "crc": "2362051569"
+            },
+            {
+              "bytes": 242,
+              "crc": "529938473"
+            }
+          ]
         }
       ],
       "boot": true
@@ -495,9 +653,17 @@
       "files": [
         {
           "path": "servers.txt",
-          "bytes": 2572,
-          "crc": "3478748094",
+          "bytes": 3000,
+          "crc": "650052877",
           "previous": [
+            {
+              "bytes": 2998,
+              "crc": "3942729927"
+            },
+            {
+              "bytes": 2572,
+              "crc": "3478748094"
+            },
             {
               "bytes": 1977,
               "crc": "143824836"
@@ -514,8 +680,18 @@
       "files": [
         {
           "path": "pong.txt",
-          "bytes": 488,
-          "crc": "1404923510"
+          "bytes": 895,
+          "crc": "3021780640",
+          "previous": [
+            {
+              "bytes": 893,
+              "crc": "2745277983"
+            },
+            {
+              "bytes": 488,
+              "crc": "1404923510"
+            }
+          ]
         },
         {
           "path": "arcade/service.txt",
@@ -541,8 +717,18 @@
       "files": [
         {
           "path": "chess.txt",
-          "bytes": 494,
-          "crc": "723202160"
+          "bytes": 928,
+          "crc": "3187371994",
+          "previous": [
+            {
+              "bytes": 926,
+              "crc": "1389426654"
+            },
+            {
+              "bytes": 494,
+              "crc": "723202160"
+            }
+          ]
         },
         {
           "path": "arcade/service.txt",
@@ -568,8 +754,18 @@
       "files": [
         {
           "path": "battleship.txt",
-          "bytes": 524,
-          "crc": "1092295008"
+          "bytes": 932,
+          "crc": "3327286944",
+          "previous": [
+            {
+              "bytes": 930,
+              "crc": "816874933"
+            },
+            {
+              "bytes": 524,
+              "crc": "1092295008"
+            }
+          ]
         },
         {
           "path": "arcade/service.txt",
@@ -595,8 +791,18 @@
       "files": [
         {
           "path": "oregon_trail.txt",
-          "bytes": 522,
-          "crc": "2762138496"
+          "bytes": 957,
+          "crc": "20182676",
+          "previous": [
+            {
+              "bytes": 955,
+              "crc": "1512846130"
+            },
+            {
+              "bytes": 522,
+              "crc": "2762138496"
+            }
+          ]
         },
         {
           "path": "arcade/service.txt",

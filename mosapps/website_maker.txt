@@ -1,3 +1,6 @@
+--[=[MOS_ICON
+{"size":32,"commands":[["rect",3,2,26,30,16,26,41],["rect",2,0,28,30,91,103,180],["rect",0,2,32,26,91,103,180],["rect",4,2,24,1,182,200,220],["rect",4,5,24,22,244,248,255],["rect",4,5,24,5,19,32,51],["rect",7,7,2,1,255,119,125],["rect",11,7,2,1,255,213,104],["rect",7,13,9,3,120,201,255],["rect",7,19,6,5,182,200,220],["rect",15,19,8,2,182,200,220],["line",19,24,27,15,255,213,104],["line",20,25,28,16,255,213,104],["rect",17,25,3,3,19,32,51]]}
+]=]
 --[[MOS_ABOUT
 Build a MaxwellNET website with text, colored panels, links, and up to six pages. Edit element positions, sizes, and RGB colors, then preview your design.
 

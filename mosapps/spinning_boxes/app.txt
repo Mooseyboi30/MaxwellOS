@@ -1,3 +1,7 @@
+--[=[MOS_ICON
+{"size":32,"commands":[["rect",3,2,26,30,16,26,41],["rect",2,0,28,30,93,101,165],["rect",0,2,32,26,93,101,165],["rect",4,2,24,1,182,200,220],["rect",8,8,16,16,244,248,255],["rect",11,5,16,16,120,201,255],["rect",5,11,16,16,203,163,255],["line",5,11,11,5,19,32,51],["line",21,11,27,5,19,32,51],["line",21,27,27,21,19,32,51],["line",21,11,21,27,19,32,51]]}
+]=]
+--@author Maxwell the cat
 -- Install the whole spinning_boxes folder in sf_filedata/mosapps.
 local builtIn = {
     label = "Built-in cube", color = {85, 200, 250}, speed = 0.9,

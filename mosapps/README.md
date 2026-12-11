@@ -21,3 +21,6 @@ Do not upload `app.txt` as a separate Starfall chip. MaxwellOS loads app entries
 ## Current experimental store apps
 
 Use App Downloader for complete packages and dependencies. Paint, Calculator, Settings and Servers install automatically when the computer powers on; cached copies work offline. Servers provides shared Start/Stop controls for installed Chatrooms, Tic Tac Toe, Pong, Chess, Battleship and Oregon Trail. All six services host through the computer, without a separate server or hub chip. Keep package subfolders intact, including `system`, `chatrooms`, `tic_tac_toe` and `arcade`.
+
+
+App icons live in a `MOS_ICON` long-comment block in the app source, using `--[=[MOS_ICON` and `]=]` delimiters. The JSON drawing contains `size: 32` and a `commands` array of bounded `rect`, `line` and `circle` commands with RGB colors. Icon data travels with the app, and does not need a separate image or catalog entry.
