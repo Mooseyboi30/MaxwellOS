@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "release": "2.3",
+  "release": "2.4",
   "packages": {
     "classic_runtime": {
       "files": [
@@ -451,13 +451,13 @@
       "files": [
         {
           "path": "rework_chatrooms.txt",
-          "bytes": 305,
-          "crc": "1844212311"
+          "bytes": 324,
+          "crc": "862609811"
         },
         {
           "path": "chatrooms/service.txt",
-          "bytes": 5569,
-          "crc": "3558630303"
+          "bytes": 10972,
+          "crc": "478944849"
         }
       ]
     },

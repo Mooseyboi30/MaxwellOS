@@ -14,10 +14,17 @@ return function(saved)
             end
         end
     end
-    local function leave(s) if rooms[s.room] then rooms[s.room].members[s.key]=nil end;s.room=nil end
-    local function text(p,x,y,v) p.commands[#p.commands+1]={"text",x,y,480-x,22,240,240,240,v} end
+    local function leave(s) if rooms[s.room] then rooms[s.room].members[s.key]=nil end;s.room=nil;s.view=nil;s.confirm=nil;s.history=0 end
+    local colors={base={16,22,32},panel={24,33,47},card={29,41,57},line={43,58,76},ink={237,244,251},muted={155,177,196},accent={104,222,192},danger={255,154,154}}
+    local function box(p,x,y,w,h,tone)
+        local c=colors[tone];p.commands[#p.commands+1]={"rect",x,y,w,h,c[1],c[2],c[3]}
+    end
+    local function text(p,x,y,v,w,h,tone)
+        local c=colors[tone or "ink"];p.commands[#p.commands+1]={"text",x,y,w or 480-x,h or 20,c[1],c[2],c[3],v}
+    end
     local function button(p,x,y,w,label,action,values) p.buttons[#p.buttons+1]={x,y,w,26,label,action,values or {}} end
-    local function field(p,x,y,w,label,id) p.inputs[#p.inputs+1]={x,y,w,28,label,id} end
+    local function field(p,x,y,w,label,id,value) p.inputs[#p.inputs+1]={x,y,w,30,label,id,value} end
+    local function short(v,n) return #v>n and v:sub(1,n-3).."..." or v end
     function service.snapshot()
         local out={};for _,r in ipairs(rooms) do out[#out+1]={name=r.name,description=r.description,messages=r.messages} end;return json.encode(out)
     end
@@ -30,38 +37,98 @@ return function(saved)
         s.seen=timer.curtime();values=type(values)=="table" and values or {}
         if action~="poll" and action~="leave" then if timer.curtime()<(s.nextAction or 0) then action="poll" else s.nextAction=timer.curtime()+0.15 end end
         local admin=user==owner()
+        s.history=s.history or 0;s.compose=s.compose or 0;s.listPage=s.listPage or 0
         if action=="leave" or action=="room_leave" then leave(s)
+        elseif action=="new" and admin and #rooms<6 then s.view="create";s.confirm=nil
+        elseif action=="cancel" then s.view=nil;s.confirm=nil
+        elseif action=="edit" and admin and rooms[s.room] then s.view="edit";s.confirm=nil
+        elseif action=="older" then s.history=math.min(3,s.history+1)
+        elseif action=="newer" then s.history=math.max(0,s.history-1)
+        elseif action=="next_servers" then s.listPage=math.min(1,s.listPage+1)
+        elseif action=="previous_servers" then s.listPage=math.max(0,s.listPage-1)
+        elseif (action=="delete" or action=="clear") and admin and rooms[s.room] then s.confirm=action;s.view="confirm"
         elseif action=="create" and admin and #rooms<6 then
             rooms[#rooms+1]={name=clean(values.name,28),description=clean(values.description,90),messages={},members={}}
             if rooms[#rooms].name=="" then rooms[#rooms].name="New server" end
-            leave(s);s.room=#rooms;rooms[s.room].members[key]=true;service.dirty=true
-        elseif action=="join" and type(values.room)=="number" and rooms[values.room] then leave(s);s.room=values.room;rooms[s.room].members[key]=true
+            leave(s);s.room=#rooms;rooms[s.room].members[key]=true;service.dirty=true;s.compose=s.compose+1
+        elseif action=="join" and type(values.room)=="number" and rooms[values.room] then leave(s);s.room=values.room;rooms[s.room].members[key]=true;s.compose=s.compose+1
         elseif action=="save" and admin and rooms[s.room] then
-            local r=rooms[s.room];local name=clean(values.name,28);if name~="" then r.name=name end;r.description=clean(values.description,90);service.dirty=true
-        elseif action=="clear" and admin and rooms[s.room] then rooms[s.room].messages={};service.dirty=true
-        elseif action=="delete" and admin and rooms[s.room] then
+            local r=rooms[s.room];local name=clean(values.name,28);if name~="" then r.name=name end;r.description=clean(values.description,90);service.dirty=true;s.view=nil
+        elseif action=="confirm_clear" and admin and s.confirm=="clear" and rooms[s.room] then rooms[s.room].messages={};service.dirty=true;s.view=nil;s.confirm=nil;s.history=0
+        elseif action=="confirm_delete" and admin and s.confirm=="delete" and rooms[s.room] then
             local id=s.room;table.remove(rooms,id)
-            for _,other in pairs(sessions) do if other.room==id then other.room=nil elseif other.room and other.room>id then other.room=other.room-1 end end;service.dirty=true
+            for _,other in pairs(sessions) do
+                if other.room==id then other.room=nil;other.view=nil;other.confirm=nil
+                elseif other.room and other.room>id then other.room=other.room-1;other.view=nil;other.confirm=nil end
+            end;service.dirty=true
         elseif action=="send" and rooms[s.room] and timer.curtime()>=(s.nextMessage or 0) then
             local message=clean(values.message,90)
-            if message~="" then local r=rooms[s.room];r.messages[#r.messages+1]=clean(user:getName(),24)..": "..message;if #r.messages>8 then table.remove(r.messages,1) end;s.nextMessage=timer.curtime()+0.75;service.dirty=true end
+            if message~="" then local r=rooms[s.room];r.messages[#r.messages+1]=clean(user:getName(),24)..": "..message;if #r.messages>8 then table.remove(r.messages,1) end;s.nextMessage=timer.curtime()+0.75;service.dirty=true;s.compose=s.compose+1;s.history=0 end
         end
         local p={title="Chatrooms",commands={},buttons={},inputs={}};local r=rooms[s.room]
-        if r then
-            text(p,8,0,r.name.." / "..count(r.members).." online");button(p,370,0,100,"Back","room_leave")
-            if admin and (action=="edit" or s.editing) then
-                s.editing=action~="save" and action~="clear"
-                text(p,8,40,"Current name: "..r.name);text(p,8,66,r.description)
-                field(p,8,100,460,"New server name","name");field(p,8,140,460,"Description","description")
-                button(p,8,185,140,"Save changes","save");button(p,164,185,140,"Clear history","clear");button(p,320,185,150,"Delete server","delete")
-            else
-                text(p,8,30,r.description);for i,m in ipairs(r.messages) do text(p,8,54+(i-1)*22,m) end
-                field(p,8,240,350,"Message","message");button(p,370,240,100,"Send","send");if admin then button(p,8,280,180,"Edit server","edit") end
+        box(p,0,0,480,320,"base")
+        if admin and (s.view=="create" or (r and s.view=="edit")) then
+            local editing=s.view=="edit";p.form=editing and "edit_"..s.room or "create"
+            box(p,12,12,456,296,"panel");box(p,12,12,4,42,"accent")
+            text(p,28,22,editing and "Server settings" or "Create a server",320)
+            text(p,28,48,editing and "Update the details people see when joining." or "Give your community a place to talk.",416,34,"muted")
+            text(p,28,88,"SERVER NAME",416,20,"accent");field(p,28,112,424,"Name (up to 28 characters)","name",editing and r.name or "")
+            text(p,28,154,"DESCRIPTION",416,20,"accent");field(p,28,178,424,"What is this server for?","description",editing and r.description or "")
+            button(p,28,226,editing and 200 or 274,editing and "Save changes" or "Create server",editing and "save" or "create")
+            button(p,editing and 240 or 314,226,editing and 212 or 138,"Cancel","cancel")
+            if editing then
+                button(p,28,268,200,"Clear history","clear");button(p,240,268,212,"Delete server","delete")
+            else text(p,28,270,"Servers and recent messages save automatically.",424,20,"muted") end
+        elseif r and admin and s.view=="confirm" then
+            p.form="confirm_"..s.room.."_"..(s.confirm or "")
+            box(p,24,48,432,224,"panel");box(p,24,48,4,42,"danger")
+            text(p,44,66,s.confirm=="delete" and "Delete this server?" or "Clear this conversation?",392,22,"danger")
+            text(p,44,108,r.name,392,22)
+            text(p,44,142,s.confirm=="delete" and "The server and its saved messages will be removed for everyone." or "All saved messages in this server will be removed.",392,51,"muted")
+            button(p,44,220,188,"Cancel","cancel");button(p,244,220,188,s.confirm=="delete" and "Delete server" or "Clear history",s.confirm=="delete" and "confirm_delete" or "confirm_clear")
+        elseif r then
+            p.form="chat_"..s.room.."_"..s.compose
+            box(p,0,0,144,320,"panel");box(p,143,0,1,320,"line")
+            text(p,12,14,"SERVERS",120,20,"accent")
+            for i,room in ipairs(rooms) do
+                if i==s.room then box(p,6,40+(i-1)*30,132,28,"accent") end
+                button(p,10,42+(i-1)*30,124,(i==s.room and "> " or "")..short(room.name,16),"join",{room=i})
             end
+            if admin then button(p,10,244,124,"Settings","edit") end
+            button(p,10,282,124,"All servers","room_leave")
+            text(p,158,12,r.name,310,22);text(p,158,38,short(r.description~="" and r.description or "A place to talk together.",46),310,20,"muted")
+            s.history=math.min(s.history,math.max(0,math.ceil(#r.messages/2)-1))
+            local finish=math.max(0,#r.messages-s.history*2);local first=math.max(1,finish-1)
+            if s.history>0 then button(p,158,64,76,"Newer","newer") end
+            if first>1 then button(p,240,64,76,"Older","older") end
+            text(p,326,68,count(r.members).." online",146,20,"accent")
+            if #r.messages==0 then
+                text(p,176,142,"Start the conversation",280,22)
+                text(p,176,174,"Say hello. Your latest messages will be here next time.",274,51,"muted")
+            end
+            for index=first,finish do
+                local y=96+(index-first)*88;local message=r.messages[index]
+                local author,body=message:match("^(.-): (.*)$");author=author or "Message";body=body or message
+                box(p,154,y,320,86,"card");text(p,164,y+3,author,300,17,"accent");text(p,164,y+20,body,300,68)
+            end
+            field(p,154,282,238,"Write a message...","message");button(p,400,284,74,"Send","send")
         else
-            s.editing=false;text(p,8,0,admin and "Your saved chatroom servers" or "Choose a chatroom server")
-            if admin then field(p,8,30,310,"Server name","name");button(p,332,30,140,"Create server","create");field(p,8,64,464,"Description","description") end
-            for i,r in ipairs(rooms) do button(p,8,104+(i-1)*30,464,r.name.." ("..count(r.members)..")","join",{room=i}) end
+            p.form="servers";s.listPage=math.min(s.listPage,math.max(0,math.ceil(#rooms/3)-1))
+            text(p,16,12,"Your community",286,22);text(p,16,38,admin and "Choose a server or make a new one." or "Find a conversation and join in.",320,20,"muted")
+            if admin and #rooms<6 then button(p,332,14,132,"New server","new") end
+            if #rooms==0 then
+                box(p,16,88,448,156,"panel");text(p,36,112,"A fresh start",408,22,"accent")
+                text(p,36,148,admin and "Create your first server to start chatting. Its details and recent messages will be saved for you." or "No servers yet. The host can create one here.",396,68,"muted")
+            end
+            for i=s.listPage*3+1,math.min(#rooms,s.listPage*3+3) do
+                local room=rooms[i];local y=76+((i-1)%3)*64
+                box(p,16,y,448,58,"panel");text(p,28,y+6,room.name,314,20)
+                text(p,28,y+30,short(room.description~="" and room.description or "Join the conversation",45),314,20,"muted")
+                button(p,354,y+16,98,"Join ("..count(room.members)..")","join",{room=i})
+            end
+            text(p,16,280,#rooms.." servers / "..(s.listPage+1).." of "..math.max(1,math.ceil(#rooms/3)),230,20,"muted")
+            if s.listPage>0 then button(p,260,278,96,"Previous","previous_servers") end
+            if #rooms>(s.listPage+1)*3 then button(p,368,278,96,"Next","next_servers") end
         end
         return p
     end
