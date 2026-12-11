@@ -1,0 +1,753 @@
+--@author Maxwell the cat
+-- Established game rules, hosted by MaxwellOS instead of a separate room chip.
+return function(saved,options)
+local games={}
+local gameSequence,gameRevision=0,0
+local MULTIPLAYER_GAME_NAMES={tic="Tic Tac Toe",pong="Pong",chess="Chess",battleship="Battleship",trail="Oregon Trail"}
+local WIN_LINES={{1,2,3},{4,5,6},{7,8,9},{1,4,7},{2,5,8},{3,6,9},{1,5,9},{3,5,7}}
+local function addHistory() end
+local function closeGame(session)
+    local game = session and session.game
+    if not game then return end
+    for _, player in ipairs(game.party or {game.host, game.guest}) do
+        if player ~= session then
+            player.gameDeparture = {
+                variant = game.variant,
+                message = session.name .. " left " .. MULTIPLAYER_GAME_NAMES[game.variant]
+            }
+        end
+        player.game = nil
+    end
+    games[game.id] = nil
+    gameRevision = gameRevision + 1
+end
+
+local CHESS_START = "rnbqkbnrpppppppp................................PPPPPPPPRNBQKBNR"
+local PROMOTIONS = {"q", "r", "b", "n"}
+
+local function pieceAt(board, square)
+    return board:sub(square, square)
+end
+
+local function setPiece(board, square, piece)
+    return board:sub(1, square - 1) .. piece .. board:sub(square + 1)
+end
+
+local function isWhite(piece)
+    return piece ~= "." and piece == piece:upper()
+end
+
+local function geometry(board, from, to, piece, attacksOnly)
+    local dx = (to - 1) % 8 - (from - 1) % 8
+    local dy = math.floor((to - 1) / 8) - math.floor((from - 1) / 8)
+    local ax, ay = math.abs(dx), math.abs(dy)
+    local kind = piece:lower()
+    if from == to then return false end
+    if kind == "p" then
+        local direction = isWhite(piece) and -1 or 1
+        if attacksOnly then return ax == 1 and dy == direction end
+        if dx ~= 0 or pieceAt(board, to) ~= "." then return false end
+        if dy == direction then return true end
+        local start = isWhite(piece) and 6 or 1
+        return dy == direction * 2 and math.floor((from - 1) / 8) == start
+            and pieceAt(board, from + direction * 8) == "."
+    end
+    if kind == "n" then return ax * ay == 2 end
+    if kind == "k" then return ax <= 1 and ay <= 1 end
+    local straight, diagonal = dx == 0 or dy == 0, ax == ay
+    if not ((kind == "r" and straight) or (kind == "b" and diagonal)
+        or (kind == "q" and (straight or diagonal))) then return false end
+    local step = (dx == 0 and 0 or (dx > 0 and 1 or -1)) + (dy == 0 and 0 or (dy > 0 and 8 or -8))
+    for square = from + step, to - step, step do
+        if pieceAt(board, square) ~= "." then return false end
+    end
+    return true
+end
+
+local function attacked(board, square, byWhite)
+    for from = 1, 64 do
+        local piece = pieceAt(board, from)
+        if piece ~= "." and isWhite(piece) == byWhite and geometry(board, from, square, piece, true) then return true end
+    end
+    return false
+end
+
+local function inCheck(board, white)
+    return attacked(board, board:find(white and "K" or "k", 1, true), not white)
+end
+
+local function chessMove(game, from, to, white, promotion)
+    local board = game.board
+    local piece, target = pieceAt(board, from), pieceAt(board, to)
+    if piece == "." or isWhite(piece) ~= white or (target ~= "." and isWhite(target) == white)
+        or target:lower() == "k" then return end
+    local kind = piece:lower()
+    local dx = (to - 1) % 8 - (from - 1) % 8
+    local rookFrom, rookTo, capture
+    local home = white and 61 or 5
+    if kind == "k" and from == home and (to == home + 2 or to == home - 2) then
+        local step = to > from and 1 or -1
+        local right = step == 1 and "k" or "q"
+        if white then right = right:upper() end
+        if not game.rights:find(right, 1, true) then return end
+        rookFrom, rookTo = home + (step == 1 and 3 or -4), home + step
+        if pieceAt(board, rookFrom) ~= (white and "R" or "r") then return end
+        for square = from + step, rookFrom - step, step do
+            if pieceAt(board, square) ~= "." then return end
+        end
+        local crossing = setPiece(setPiece(board, from, "."), rookTo, piece)
+        if inCheck(board, white) or attacked(crossing, rookTo, not white) then return end
+    elseif kind == "p" and dx ~= 0 then
+        if not geometry(board, from, to, piece, true) then return end
+        if target == "." then
+            if to ~= game.enPassant then return end
+            capture = to + (white and 8 or -8)
+            if pieceAt(board, capture) ~= (white and "p" or "P") then return end
+        end
+    elseif not geometry(board, from, to, piece, false) then
+        return
+    end
+
+    local placed = piece
+    if kind == "p" and (to <= 8 or to > 56) then
+        placed = white and promotion:upper() or promotion
+    end
+    board = setPiece(setPiece(board, from, "."), to, placed)
+    if capture then board = setPiece(board, capture, ".") end
+    if rookFrom then board = setPiece(setPiece(board, rookFrom, "."), rookTo, white and "R" or "r") end
+    if inCheck(board, white) then return end
+    return board
+end
+
+local FLEET_LENGTHS = {5, 4, 3, 3, 2}
+local SHIP_NAMES = {"Carrier", "Battleship", "Cruiser", "Submarine", "Destroyer"}
+local FLEET_CELLS = 17
+
+local function fleetsReady(game)
+    return game.guest ~= nil and #game.placements.X == #FLEET_LENGTHS and #game.placements.O == #FLEET_LENGTHS
+end
+
+local function placeShip(game, mark, value)
+    if fleetsReady(game) then return "Both fleets are ready. Placement is locked." end
+    local ships, fleet = game.placements[mark], game.fleets[mark]
+    if value == 301 then
+        local last = table.remove(ships)
+        if not last then return "No ships to undo." end
+        for i = 0, last.length - 1 do fleet[last.square + i * last.step] = nil end
+        return "ok"
+    end
+    local length = FLEET_LENGTHS[#ships + 1]
+    if not length then return "Your fleet is already placed." end
+    local step = value > 200 and 10 or 1
+    local square = value - (step == 10 and 200 or 100)
+    local edge = step == 1 and (square - 1) % 10 or math.floor((square - 1) / 10)
+    if edge + length > 10 then return "That ship goes off the grid." end
+    for i = 0, length - 1 do
+        if fleet[square + i * step] then return "Ships cannot overlap." end
+    end
+    local ship = {square = square, step = step, length = length, name = SHIP_NAMES[#ships + 1], hits = 0}
+    for i = 0, length - 1 do fleet[square + i * step] = ship end
+    ships[#ships + 1] = ship
+    return "ok"
+end
+
+local function battleshipBoards(game, mark)
+    local opponent = mark == "X" and "O" or "X"
+    local target, own = {}, {}
+    for square = 1, 100 do
+        target[square] = game.shots[mark][square] or "."
+        own[square] = game.shots[opponent][square] or (game.fleets[mark][square] and "S" or ".")
+    end
+    return table.concat(target), table.concat(own)
+end
+
+local function resetGame(game)
+    if game.variant == "pong" then
+        game.pong = {x = 220, y = 150, left = 150, right = 150, a = 0, b = 0, vx = 165, vy = 88}
+    end
+    game.board = game.variant == "chess" and CHESS_START or "........."
+    game.turn, game.winner, game.rematchRequester = "X", "", nil
+    game.rights, game.enPassant = "KQkq", nil
+    game.moves, game.ply = {}, 0
+    if game.variant == "battleship" then
+        game.fleets = {X = {}, O = {}}
+        game.placements = {X = {}, O = {}}
+        game.shots = {X = {}, O = {}}
+        game.hits = {X = 0, O = 0}
+        game.sunk = {X = 0, O = 0}
+        game.lastShot = ""
+        game.lastShotHit = false
+    end
+end
+
+local function fileName(square)
+    return string.char(97 + (square - 1) % 8)
+end
+
+local function rankName(square)
+    return tostring(8 - math.floor((square - 1) / 8))
+end
+
+local function chessNotation(game, from, to, white, promotion)
+    local board = game.board
+    local piece = pieceAt(board, from)
+    local kind = piece:upper()
+    if kind == "K" and math.abs(to - from) == 2 then return to > from and "O-O" or "O-O-O" end
+    local capture = pieceAt(board, to) ~= "." or (kind == "P" and fileName(from) ~= fileName(to))
+    local prefix = kind == "P" and (capture and fileName(from) or "") or kind
+    if kind ~= "P" and kind ~= "K" then
+        local ambiguous, sameFile, sameRank = false, false, false
+        for candidate = 1, 64 do
+            if candidate ~= from and pieceAt(board, candidate) == piece
+                and chessMove(game, candidate, to, white, "q") then
+                ambiguous = true
+                sameFile = sameFile or fileName(candidate) == fileName(from)
+                sameRank = sameRank or rankName(candidate) == rankName(from)
+            end
+        end
+        if ambiguous then
+            if not sameFile then prefix = prefix .. fileName(from)
+            elseif not sameRank then prefix = prefix .. rankName(from)
+            else prefix = prefix .. fileName(from) .. rankName(from) end
+        end
+    end
+    local suffix = kind == "P" and (to <= 8 or to > 56) and ("=" .. promotion:upper()) or ""
+    return prefix .. (capture and "x" or "") .. fileName(to) .. rankName(to) .. suffix
+end
+
+local function hasChessMove(game, white)
+    for from = 1, 64 do
+        local piece = pieceAt(game.board, from)
+        if piece ~= "." and isWhite(piece) == white then
+            for to = 1, 64 do
+                if chessMove(game, from, to, white, "q") then return true end
+            end
+        end
+    end
+    return false
+end
+
+local function playChess(game, value, mark)
+    local from = math.floor(value / 256)
+    local to = math.floor(value / 4) % 64 + 1
+    if from < 1 or from > 64 then return "Choose a piece and a destination." end
+    local white = mark == "X"
+    local piece = pieceAt(game.board, from):lower()
+    local promotion = PROMOTIONS[value % 4 + 1]
+    local board = chessMove(game, from, to, white, promotion)
+    if not board then return "Illegal move." end
+    local notation = chessNotation(game, from, to, white, promotion)
+    game.board = board
+    game.enPassant = piece == "p" and math.abs(from - to) == 16 and (from + to) / 2 or nil
+    if piece == "k" then game.rights = game.rights:gsub(white and "[KQ]" or "[kq]", "") end
+    for square, right in pairs({[1] = "q", [8] = "k", [57] = "Q", [64] = "K"}) do
+        if from == square or to == square then game.rights = game.rights:gsub(right, "") end
+    end
+    local check = inCheck(board, not white)
+    if not hasChessMove(game, not white) then game.winner = check and mark or "draw" end
+    if check then notation = notation .. (game.winner == mark and "#" or "+") end
+    game.ply = game.ply + 1
+    game.moves[#game.moves + 1] = notation
+    if #game.moves > 64 then table.remove(game.moves, 1) end
+end
+
+local TRAIL_STOPS = {
+    {300, "Kansas River", "river"}, {480, "Fort Kearny", "fort"},
+    {830, "Platte River", "river"}, {1100, "Fort Laramie", "fort"},
+    {1450, "Snake River", "river"}, {1690, "Fort Boise", "fort"}
+}
+local TRAIL_END = 2000
+local TRAIL_TRAVEL = {"Travel steadily", "Push the pace", "Rest", "Forage"}
+local TRAIL_RIVER = {"Ford the river", "Pay $8 for a ferry", "Wait for calmer water"}
+local TRAIL_FORT = {"Continue west", "Buy 45 food for $10", "Repair wagon for $8", "Rest"}
+
+local function newTrail()
+    return {miles = 0, day = 1, food = 145, health = 100, wagon = 100, money = 34,
+        nextStop = 1, selected = 1, event = "Your wagon leaves Independence. Oregon is 2,000 miles away."}
+end
+
+local function trailChoices(state)
+    if state.stop and state.stop[3] == "river" then return TRAIL_RIVER end
+    if state.stop and state.stop[3] == "fort" then return TRAIL_FORT end
+    return TRAIL_TRAVEL
+end
+
+local function advanceTrail(state, miles)
+    local stop = TRAIL_STOPS[state.nextStop]
+    state.miles = math.min(TRAIL_END, state.miles + miles)
+    if stop and state.miles >= stop[1] then
+        state.miles, state.stop = stop[1], stop
+        state.nextStop, state.selected, state.waited = state.nextStop + 1, 1, false
+        state.event = state.event .. " You reached " .. stop[2] .. "."
+    end
+end
+
+local function takeTrailTurn(state)
+    local choice = state.selected
+    local location = state.stop and state.stop[3]
+    local foodCost, days = 0, 1
+    if location == "river" then
+        if choice == 3 then
+            if state.waited then state.event = "The water is already calmer."; return end
+            state.waited, foodCost, days = true, 5, 2
+            state.event = "The river fell overnight. Fording is less risky now."
+        elseif choice == 2 then
+            if state.money < 8 then state.event = "You need $8 for the ferry."; return end
+            state.money, state.stop, state.selected = state.money - 8, nil, 1
+            foodCost = 5
+            state.event = "The ferry carried the wagon across safely."
+        else
+            local mishap = math.random(100) <= (state.waited and 12 or 38)
+            state.stop, state.selected, foodCost = nil, 1, 5
+            if mishap then
+                state.wagon, state.health, foodCost = state.wagon - 19, state.health - 12, 25
+                state.event = "The wagon took on water. You lost food and damaged the wagon."
+            else state.event = "You forded the river safely." end
+        end
+    elseif location == "fort" then
+        if choice == 1 then
+            state.stop, state.selected = nil, 1
+            state.event = "You left the fort and returned to the trail."
+            return
+        elseif choice == 2 then
+            if state.money < 10 then state.event = "You need $10 for food."; return end
+            state.money, state.food, days = state.money - 10, state.food + 45, 0
+            state.event = "You bought 45 food."
+        elseif choice == 3 then
+            if state.money < 8 then state.event = "You need $8 for repairs."; return end
+            if state.wagon >= 100 then state.event = "The wagon is already in good repair."; return end
+            state.money, state.wagon = state.money - 8, math.min(100, state.wagon + 40)
+            state.event = "The fort's wheelwright repaired your wagon."
+        else
+            state.health, foodCost = math.min(100, state.health + 22), 6
+            state.event = "Your party rested at the fort."
+        end
+    elseif choice == 3 then
+        state.health, foodCost = math.min(100, state.health + 17), 7
+        state.event = "A day of rest helped the party recover."
+    elseif choice == 4 then
+        local found = math.random(14, 34)
+        state.food, foodCost = state.food + found, 5
+        state.event = "You found " .. found .. " food while foraging."
+    else
+        local fast = choice == 2
+        foodCost, days = fast and 14 or 10, 2
+        state.health = state.health - (fast and 8 or 2)
+        state.wagon = state.wagon - (fast and 7 or 2)
+        local event = math.random(100)
+        state.event = fast and "You pushed the wagon hard." or "You made steady progress."
+        if event <= 10 then
+            state.wagon = state.wagon - 10
+            state.event = "A rocky stretch damaged the wagon."
+        elseif event <= 20 then
+            state.health = state.health - 10
+            state.event = "Illness slowed the party."
+        elseif event <= 30 then
+            state.food = state.food + 12
+            state.event = "Other travelers shared some food."
+        end
+        advanceTrail(state, fast and 145 or 100)
+    end
+    state.day = state.day + days
+    if state.food < foodCost then
+        state.health = state.health - 16
+        state.event = state.event .. " The party went hungry."
+    end
+    state.food = math.max(0, state.food - foodCost)
+    if state.health <= 0 then state.result = "The party could not continue."
+    elseif state.wagon <= 0 then state.result = "The wagon broke down."
+    elseif state.miles >= TRAIL_END then state.result = "You reached Oregon!"
+    elseif state.day > 65 then state.result = "Winter closed the trail." end
+end
+
+local function gameAction(session, action, value, variant)
+    if action == "game_snapshot" and not MULTIPLAYER_GAME_NAMES[variant] then
+        return {supported = false}
+    end
+    variant = MULTIPLAYER_GAME_NAMES[variant] and variant or "tic"
+    if action == "game_state" or action == "game_snapshot" then
+        if value == gameRevision then
+            if action == "game_snapshot" then return {variant = variant, revision = gameRevision} end
+            return gameRevision
+        end
+        local list = {}
+        for _, game in pairs(games) do
+            if game.variant == variant then
+                local open = not game.guest
+                if game.party then open = not game.trail and #game.party < 4 end
+                list[#list + 1] = {id = game.id, host = game.host.name, open = open,
+                    players = game.party and #game.party or nil}
+            end
+        end
+        table.sort(list, function(a, b) return a.id < b.id end)
+        local game = session.game
+        local current
+        if game and game.variant == variant then
+            current = {
+                id = game.id, host = game.host.name, guest = game.guest and game.guest.name or "",
+                mark = session == game.host and "X" or "O", board = game.board,
+                turn = game.turn, winner = game.winner, check = game.variant == "chess" and inCheck(game.board, game.turn == "X"),
+                moves = game.variant == "chess" and game.moves or nil, ply = game.ply,
+                rematchRequested = session == game.rematchRequester,
+                opponentRequested = game.rematchRequester ~= nil and session ~= game.rematchRequester
+            }
+            if variant == "pong" then current.pong = game.pong end
+            if variant == "battleship" then
+                current.target, current.fleet = battleshipBoards(game, current.mark)
+                current.lastShot = game.lastShot
+                current.lastShotHit = game.lastShotHit
+                current.hits = game.hits[current.mark]
+                current.sunk = game.sunk[current.mark]
+                current.ready = fleetsReady(game)
+                current.placed = #game.placements[current.mark]
+                current.nextShip = FLEET_LENGTHS[current.placed + 1] or 0
+            elseif variant == "trail" then
+                current.trail = game.trail
+                current.party = {}
+                for i, member in ipairs(game.party) do current.party[i] = member.name end
+                current.isHost = session == game.host
+                current.canMove = game.party[game.trailTurn] == session
+                current.controller = game.party[game.trailTurn] and game.party[game.trailTurn].name or ""
+                current.votes, current.voted = 0, game.trailVotes[session] == true
+                for _ in pairs(game.trailVotes) do current.votes = current.votes + 1 end
+                if game.trail then
+                    current.choices = trailChoices(game.trail)
+                    local stop = game.trail.stop or TRAIL_STOPS[game.trail.nextStop]
+                    current.destination = stop and stop[2] or "Oregon"
+                end
+            end
+        end
+        local notice = ""
+        if session.gameDeparture and session.gameDeparture.variant == variant then
+            notice = session.gameDeparture.message
+            session.gameDeparture = nil
+        end
+        if action == "game_snapshot" then
+            return {variant = variant, revision = gameRevision, matches = list, current = current, notice = notice}
+        end
+        return gameRevision, list, current or false, variant, notice
+    end
+
+    if action == "game_hint" then
+        local game = session.game
+        local mark = game and (session == game.host and "X" or "O")
+        if not game or game.variant ~= "chess" or not game.guest or game.winner ~= "" or game.turn ~= mark
+            or type(value) ~= "number" or value < 1 or value > 64 or value % 1 ~= 0 then return end
+        local hints = {}
+        for to = 1, 64 do
+            if chessMove(game, value, to, mark == "X", "q") then hints[#hints + 1] = to end
+        end
+        return game.id, game.board, hints
+    end
+
+    if action == "game_create" then
+        if session.game then return "Leave your current match first." end
+        local count = 0
+        for _ in pairs(games) do count = count + 1 end
+        if count >= 8 then return "This room already has 8 matches." end
+        gameSequence = gameSequence + 1
+        local game = {id = gameSequence, host = session, variant = variant}
+        resetGame(game)
+        if variant == "trail" then game.party, game.trailTurn, game.trailVotes = {session}, 1, {} end
+        games[game.id], session.game = game, game
+        local announcement = session.name .. " opened a " .. MULTIPLAYER_GAME_NAMES[variant]
+            .. " lobby (#" .. game.id .. ")."
+        addHistory("Games", announcement, "[Games] " .. announcement)
+    elseif action == "game_join" then
+        if session.game then return "Leave your current match first." end
+        local game = type(value) == "number" and games[value]
+        if not game or game.variant ~= variant then return "That match is no longer open." end
+        if variant == "trail" then
+            if game.trail or #game.party >= 4 then return "That expedition is no longer open." end
+            for _, member in ipairs(game.party) do
+                if member.identity == session.identity then return "You already joined this expedition." end
+            end
+            game.party[#game.party + 1], session.game = session, game
+        else
+            if game.guest then return "That match is no longer open." end
+            if game.host.identity == session.identity then return "A different player must join this match." end
+            game.guest, session.game = session, game
+        end
+    elseif action == "game_leave" then
+        if not session.game or session.game.variant ~= variant then return end
+        closeGame(session)
+        return "ok"
+    elseif action == "game_rematch" then
+        local game = session.game
+        if game and game.variant == "trail" and variant == "trail" then
+            if not game.trail or not game.trail.result then return "Finish the expedition first." end
+            game.trailVotes[session] = true
+            local all = true
+            for _, member in ipairs(game.party) do if not game.trailVotes[member] then all = false; break end end
+            if all then game.trail, game.trailTurn, game.trailVotes = newTrail(), 1, {} end
+            gameRevision = gameRevision + 1
+            return "ok"
+        end
+        if not game or game.variant ~= variant or game.winner == "" then return "Finish the match first." end
+        if not game.guest then return "Finish the match first." end
+        if game.rematchRequester == session then return "ok" end
+        if game.rematchRequester then resetGame(game)
+        else game.rematchRequester = session end
+    elseif action == "game_move" then
+        local game = session.game
+        if not game or game.variant ~= variant then return "Join a match first." end
+        if variant == "pong" then
+            if not game.guest or game.winner ~= "" then return end
+            local paddle = session == game.host and "left" or "right"
+            if value == 1 or value == 2 then
+                game.pong[paddle] = math.max(32, math.min(268, game.pong[paddle] + (value == 1 and -16 or 16)))
+            elseif type(value) == "number" and value % 1 == 0 and value >= 132 and value <= 368 then
+                game.pong[paddle] = value - 100
+            else
+                return
+            end
+            gameRevision = gameRevision + 1
+            return "ok"
+        end
+        if variant == "trail" then
+            if value == 10 and not game.trail and session == game.host then
+                game.trail = newTrail()
+            elseif not game.trail then return "Waiting for the host to start."
+            elseif game.trail.result then return "The expedition has ended."
+            elseif game.party[game.trailTurn] ~= session then return "Wait for your turn."
+            elseif type(value) ~= "number" or value % 1 ~= 0 or value < 1 or value > #trailChoices(game.trail) then
+                return "Choose a trail action."
+            else
+                game.trail.selected = value
+                takeTrailTurn(game.trail)
+                game.trailTurn = game.trailTurn % #game.party + 1
+            end
+            gameRevision = gameRevision + 1
+            return "ok"
+        end
+        if game.winner ~= "" then return "This match has ended." end
+        local mark = session == game.host and "X" or "O"
+        if game.variant == "battleship" and type(value) == "number" and value >= 101 and value <= 301
+            and value % 1 == 0 then
+            local result = placeShip(game, mark, value)
+            if result == "ok" then gameRevision = gameRevision + 1 end
+            return result
+        end
+        if game.variant == "battleship" and not fleetsReady(game) then return "Both players must finish placing their ships." end
+        if not game.guest then return "Waiting for another player." end
+        if game.turn ~= mark then return "Wait for your turn." end
+        if game.variant == "chess" then
+            if type(value) ~= "number" or value < 256 or value >= 16640 or value % 1 ~= 0 then return "Invalid move." end
+            local errorMessage = playChess(game, value, mark)
+            if errorMessage then return errorMessage end
+        elseif game.variant == "battleship" then
+            if type(value) ~= "number" or value < 1 or value > 100 or value % 1 ~= 0 then
+                return "Choose a square on the target grid."
+            end
+            if game.shots[mark][value] then return "You already fired at that square." end
+            local opponent = mark == "X" and "O" or "X"
+            local ship = game.fleets[opponent][value]
+            game.shots[mark][value] = ship and "H" or "M"
+            local coordinate = string.char(65 + (value - 1) % 10) .. (math.floor((value - 1) / 10) + 1)
+            game.lastShot = session.name .. (ship and " hit " or " missed at ") .. coordinate
+            game.lastShotHit = ship ~= nil
+            if ship then
+                ship.hits = ship.hits + 1
+                game.hits[mark] = game.hits[mark] + 1
+                if ship.hits == ship.length then
+                    game.sunk[mark] = game.sunk[mark] + 1
+                    game.lastShot = game.lastShot .. " and sunk " .. ship.name
+                end
+                if game.hits[mark] == FLEET_CELLS then game.winner = mark end
+            end
+        else
+            if type(value) ~= "number" or value < 1 or value > 9 or value % 1 ~= 0
+                or game.board:sub(value, value) ~= "." then return "Choose an empty square." end
+            game.board = game.board:sub(1, value - 1) .. mark .. game.board:sub(value + 1)
+            for _, line in ipairs(WIN_LINES) do
+                if game.board:sub(line[1], line[1]) == mark and game.board:sub(line[2], line[2]) == mark
+                    and game.board:sub(line[3], line[3]) == mark then
+                    game.winner = mark
+                    break
+                end
+            end
+            if game.winner == "" and not game.board:find(".", 1, true) then game.winner = "draw" end
+        end
+        game.turn = mark == "X" and "O" or "X"
+    else
+        return
+    end
+    gameRevision = gameRevision + 1
+    return "ok"
+end
+
+
+local PONG_STEP=0.05
+local function pongStep()
+    for _, game in pairs(games) do
+        if game.pong and game.guest and game.winner == "" then
+            local ball = game.pong
+            local x, y = ball.x + ball.vx * PONG_STEP, ball.y + ball.vy * PONG_STEP
+            if y <= 4 or y >= 296 then
+                y = math.max(4, math.min(296, y))
+                ball.vy = -ball.vy
+            end
+            local left = ball.vx < 0 and ball.x >= 22 and x <= 22
+            local right = ball.vx > 0 and ball.x <= 418 and x >= 418
+            if (left or right) and math.abs(y - (left and ball.left or ball.right)) <= 36 then
+                x = left and 22 or 418
+                ball.vx = (left and 1 or -1) * math.min(420, math.abs(ball.vx) + 18)
+                ball.vy = (y - (left and ball.left or ball.right)) * 5
+            end
+            if x < 0 or x > 440 then
+                local point = x < 0 and "b" or "a"
+                ball[point] = ball[point] + 1
+                if ball[point] >= 7 then game.winner = point == "a" and "X" or "O" end
+                x, y = 220, 150
+                ball.vx, ball.vy = point == "a" and 165 or -165, math.random(2) == 1 and 88 or -88
+            end
+            ball.x, ball.y = x, y
+            gameRevision = gameRevision + 1
+        end
+    end
+end
+--@author Maxwell the cat
+-- Included by the package generator after the established multiplayer rules.
+local NAMES={pong="Pong",chess="Chess",battleship="Battleship",trail="Oregon Trail"}
+local variant=options and options.variant or "pong"
+if not NAMES[variant] then error("Unknown game service") end
+local sessions={}
+local function count(t) local n=0;for _ in pairs(t) do n=n+1 end;return n end
+local function clean(value,n) return tostring(value or ""):gsub("%c"," "):sub(1,n or 100) end
+local function text(p,x,y,value,w,h) p.commands[#p.commands+1]={"text",x,y,w or 480-x,h or 20,237,244,251,clean(value,160)} end
+local function rect(p,x,y,w,h,r,g,b) p.commands[#p.commands+1]={"rect",x,y,w,h,r,g,b} end
+local function button(p,x,y,w,label,action,values) p.buttons[#p.buttons+1]={x,y,w,28,label,action,values or {}} end
+local function grid(p,x,y,w,h,cells,columns,rows,style,selected) p.commands[#p.commands+1]={"grid",x,y,w,h,40,60,80,cells,columns,rows,style,selected} end
+local function square(x,y,left,top,size,columns)
+ if type(x)~="number" or type(y)~="number" or x~=x or y~=y or x<left or y<top or x>=left+size or y>=top+size then return end
+ return math.floor((y-top)/(size/columns))*columns+math.floor((x-left)/(size/columns))+1
+end
+local function move(session,value)
+ local result=gameAction(session,"game_move",value,variant)
+ session.notice=type(result)=="string" and result~="ok" and result or nil
+end
+local function interact(session,action,values)
+ if action=="leave" or action=="game_leave" then closeGame(session);session.up=false;session.down=false;session.selected=nil;return end
+ if action=="blur" then session.up=false;session.down=false;return end
+ if action=="create" or action=="join" or action=="rematch" then
+  local result=gameAction(session,action=="create" and "game_create" or (action=="join" and "game_join" or "game_rematch"),values.lobby,variant)
+  session.notice=result~="ok" and result or nil;session.selected=nil
+ elseif action=="move" then move(session,values.value)
+ elseif action=="orientation" then session.vertical=not session.vertical
+ elseif action=="undo_ship" then move(session,301)
+ elseif action=="promotion" and type(values.value)=="number" and values.value>=0 and values.value<=3 then session.promotion=math.floor(values.value)
+ elseif action=="key" and variant=="pong" then
+  if values.key==KEY.W or values.key==KEY.UP then session.up=values.down==true
+  elseif values.key==KEY.S or values.key==KEY.DOWN then session.down=values.down==true end
+ elseif action=="pointer" and values.down==true and session.game then
+  if variant=="chess" then
+   local cell=square(values.x,values.y,12,56,224,8)
+   if cell and session.game.host~=session then cell=65-cell end
+   if cell then
+    if session.selected then move(session,session.selected*256+(cell-1)*4+(session.promotion or 0));session.selected=nil
+    else
+     local game=session.game;local piece=pieceAt(game.board,cell);local mark=session==game.host and "X" or "O"
+     if piece~="." and isWhite(piece)==(mark=="X") then session.selected=cell end
+    end
+   end
+  elseif variant=="battleship" then
+   local own=square(values.x,values.y,12,76,200,10)
+   local target=square(values.x,values.y,252,76,200,10)
+   if own then move(session,(session.vertical and 200 or 100)+own) elseif target then move(session,target) end
+  elseif variant=="pong" and type(values.y)=="number" then move(session,math.floor(math.max(32,math.min(268,(values.y-52)/0.75)))+100) end
+ end
+end
+local function render(session)
+ local snapshot=gameAction(session,"game_snapshot",-1,variant)
+ local game=snapshot.current
+ local p={title=NAMES[variant],commands={},buttons={},inputs={},message=session.notice or snapshot.notice or "",form=game and "game_"..game.id or "lobbies"}
+ if not game then
+  text(p,12,8,NAMES[variant].." lobbies");button(p,264,4,204,"Create lobby","create")
+  text(p,12,42,"Hosted by this computer. Choose a lobby to join.",456)
+  session.listPage=math.min(session.listPage or 0,math.max(0,math.ceil(#snapshot.matches/6)-1))
+  for i=session.listPage*6+1,math.min(#snapshot.matches,session.listPage*6+6) do
+   local match=snapshot.matches[i]
+   if match.open then button(p,12,76+((i-1)%6)*30,456,"Join #"..match.id.." / "..clean(match.host,24)..(match.players and " / "..match.players.." players" or ""),"join",{lobby=match.id})
+   else text(p,20,80+((i-1)%6)*30,"#"..match.id.." / "..clean(match.host,24).." / In progress",440) end
+  end
+  if #snapshot.matches==0 then text(p,20,112,"No lobbies yet. Click Create lobby to start.",440,40) end
+  if session.listPage>0 then button(p,12,280,132,"Previous","previous") end
+  if #snapshot.matches>(session.listPage+1)*6 then button(p,336,280,132,"Next","next") end
+  return p
+ end
+ text(p,12,4,NAMES[variant].." #"..game.id,340);button(p,364,0,104,"Leave","game_leave")
+ local status=game.winner~="" and (game.winner=="draw" and "Draw" or game.winner.." wins") or (variant=="trail" and "Party: "..#game.party.." / 4" or (game.guest=="" and "Waiting for another player" or "Turn: "..game.turn.." / You: "..game.mark))
+ text(p,12,30,status,456)
+ if variant=="chess" then
+  grid(p,12,56,224,224,game.mark=="O" and game.board:reverse() or game.board,8,8,"chess",session.selected and (game.mark=="O" and 65-session.selected or session.selected))
+  text(p,252,58,"You are "..(game.mark=="X" and "White (uppercase)" or "Black (lowercase)"),220,40)
+  text(p,252,96,session.selected and "Piece selected. Click its destination." or "Click a piece, then its destination.",220,40)
+  text(p,252,140,game.check and "Check!" or "Promotion piece:",220)
+  for i,value in ipairs({"Q","R","B","N"}) do button(p,252+(i-1)*54,162,48,value,"promotion",{value=i-1}) end
+  local history=game.moves or {};text(p,252,202,table.concat(history," "):sub(-120),220,68)
+ elseif variant=="battleship" then
+  text(p,12,54,"Your fleet / placed "..game.placed.." of 5",220)
+  text(p,252,54,"Target / Hits "..game.hits.." / Sunk "..game.sunk,220)
+  grid(p,12,76,200,200,game.fleet,10,10,"naval");grid(p,252,76,200,200,game.target,10,10,"naval")
+  button(p,12,284,96,"Undo ship","undo_ship");button(p,116,284,96,session.vertical and "Vertical" or "Horizontal","orientation")
+  text(p,228,284,game.ready and "Click the target grid to fire." or (game.nextShip==0 and "Fleet ready. Waiting for opponent." or "Place ship: "..game.nextShip.." squares"),244,34)
+  if not session.notice and game.lastShot~="" then p.message=game.lastShot end
+ elseif variant=="pong" then
+  local ball=game.pong;rect(p,20,52,440,225,19,38,52);rect(p,32,52+(ball.left-32)*0.75,8,48,104,222,192);rect(p,440,52+(ball.right-32)*0.75,8,48,104,222,192)
+  p.commands[#p.commands+1]={"motion",16+ball.x,49+ball.y*0.75,8,8,255,255,255,"",ball.vx,ball.vy*0.75}
+  text(p,190,56,ball.a.." : "..ball.b,100)
+  text(p,12,286,"Capture mouse, then hold W/S or Up/Down. First to 7.",456,34)
+  p.capture=true
+ elseif variant=="trail" then
+  if not game.trail then
+   text(p,16,72,"Expedition party: "..table.concat(game.party,", "),448,68)
+   if game.isHost then button(p,16,158,448,"Start expedition","move",{value=10}) else text(p,16,158,"Waiting for the host to start.",448) end
+  else
+   local state=game.trail
+   text(p,16,62,"Day "..state.day.." / "..state.miles.." miles / "..game.destination,448)
+   text(p,16,90,"Food "..state.food.." / Health "..state.health.." / Wagon "..state.wagon.." / $"..state.money,448)
+   text(p,16,118,state.result or ("Controller: "..game.controller),448)
+   text(p,16,146,state.event or "Choose an action for the party.",448,40)
+   for i,choice in ipairs(game.choices or {}) do button(p,16,190+(i-1)*29,448,choice,"move",{value=i}) end
+   if state.result then button(p,16,280,448,"Vote to restart expedition","rematch") end
+  end
+ end
+ if game.winner~="" and variant~="trail" then button(p,252,284,216,game.rematchRequested and "Waiting for rematch" or (game.opponentRequested and "Accept rematch" or "Request rematch"),"rematch") end
+ return p
+end
+local service={dirty=false,snapshot=function() return "{}" end}
+function service.remote(sender,user,protocol,action,route,values)
+ if protocol=="maxwellnet_discover_v3" then if action and action~=variant then return end;return {api=3,name=NAMES[variant]} end
+ if protocol~="maxwellnet_request_v3" or route~=variant or not sender or not sender:isValid() or sender:getClass()~="starfall_processor" or not user or not user:isValid() or not user:isPlayer() then return end
+ local key=user:getSteamID()..":"..sender:entIndex()
+ local session=sessions[key]
+ if not session then
+  if count(sessions)>=64 then return {title="Server full",message="Try another computer."} end
+  session={identity=user:getSteamID(),name=clean(user:getName(),24),owner=user,sender=sender,listPage=0};sessions[key]=session
+ end
+ session.expires=timer.curtime()+45
+ values=type(values)=="table" and values or {}
+ if action~="poll" and action~="leave" and action~="blur" and action~="key" and timer.curtime()<(session.nextAction or 0) then action="poll" end
+ if action~="poll" then session.nextAction=timer.curtime()+0.05 end
+ if action=="next" then session.listPage=math.min(2,session.listPage+1) elseif action=="previous" then session.listPage=math.max(0,session.listPage-1) else interact(session,action,values) end
+ return render(session)
+end
+local nextCleanup,lastStep=0,timer.curtime()
+function service.tick(active)
+ local now=timer.curtime()
+ if now>=nextCleanup then
+  nextCleanup=now+2
+  for key,session in pairs(sessions) do if session.expires<now or not session.owner:isValid() or not session.sender:isValid() then closeGame(session);sessions[key]=nil end end
+ end
+ if active==false then lastStep=now;for _,session in pairs(sessions) do session.up=false;session.down=false end;return end
+ local steps=math.min(4,math.floor((now-lastStep)/0.05));if steps<=0 then return end;lastStep=now
+ for _=1,steps do
+  for _,session in pairs(sessions) do if session.game and session.game.pong then
+   if session.up~=session.down then move(session,session.up and 1 or 2) end
+  end end
+  pongStep()
+ end
+end
+return service
+
+end

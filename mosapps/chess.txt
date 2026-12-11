@@ -1,0 +1,8 @@
+--[[MOS_ABOUT
+Chess multiplayer hosted by your MaxwellOS computer. Open Servers to Start/Stop hosting, then create a lobby or join another computer through Sites.
+
+No separate server or hub chip is needed. Uses the established MaxwellOS game rules, with independent lobbies and authenticated player controls.
+]]
+--@author Maxwell the cat
+return {id="chess",name="Chess",service="chess",site="Chess",route="chess",pollInterval=0.5,
+ draw=function(api) api.label(12,24,"Open in MaxwellOS.") end}

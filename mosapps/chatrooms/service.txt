@@ -32,7 +32,7 @@ return function(saved)
         if protocol=="maxwellnet_discover_v3" then if action and action~="chatrooms" then return end;return {api=3,name="Chatrooms"} end
         if protocol~="maxwellnet_request_v3" or route~="chatrooms" then return end
         if not sender or not sender:isValid() or sender:getClass()~="starfall_processor" or not user or not user:isValid() or not user:isPlayer() then return end
-        local key=user:steamID()..":"..sender:entIndex();local s=sessions[key]
+        local key=user:getSteamID()..":"..sender:entIndex();local s=sessions[key]
         if not s then if count(sessions)>=64 then return {title="Server full"} end;s={key=key,user=user,sender=sender};sessions[key]=s end
         s.seen=timer.curtime();values=type(values)=="table" and values or {}
         if action~="poll" and action~="leave" then if timer.curtime()<(s.nextAction or 0) then action="poll" else s.nextAction=timer.curtime()+0.15 end end

@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "release": "3.0",
+  "release": "3.1",
   "packages": {
     "classic_runtime": {
       "files": [
@@ -178,27 +178,6 @@
       "essential": 3
     },
     {
-      "id": "classic_pong",
-      "name": "Pong",
-      "entry": "classic_pong.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_pong.txt",
-          "bytes": 835,
-          "crc": "1463245207",
-          "previous": [
-            {
-              "bytes": 597,
-              "crc": "4167503814"
-            }
-          ]
-        }
-      ]
-    },
-    {
       "id": "classic_squadron",
       "name": "Star Squadron",
       "entry": "classic_squadron.txt",
@@ -235,69 +214,6 @@
             {
               "bytes": 612,
               "crc": "3690605594"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "classic_chess",
-      "name": "Chess",
-      "entry": "classic_chess.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_chess.txt",
-          "bytes": 849,
-          "crc": "1782063311",
-          "previous": [
-            {
-              "bytes": 606,
-              "crc": "2373299001"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "classic_battleship",
-      "name": "Battleship",
-      "entry": "classic_battleship.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_battleship.txt",
-          "bytes": 900,
-          "crc": "141915986",
-          "previous": [
-            {
-              "bytes": 651,
-              "crc": "1539100323"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "classic_trail",
-      "name": "Oregon Trail",
-      "entry": "classic_trail.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_trail.txt",
-          "bytes": 860,
-          "crc": "766297650",
-          "previous": [
-            {
-              "bytes": 613,
-              "crc": "533034932"
             }
           ]
         }
@@ -421,9 +337,13 @@
         },
         {
           "path": "chatrooms/service.txt",
-          "bytes": 11445,
-          "crc": "2229619413",
+          "bytes": 11448,
+          "crc": "200853385",
           "previous": [
+            {
+              "bytes": 11445,
+              "crc": "2229619413"
+            },
             {
               "bytes": 11395,
               "crc": "2478343893"
@@ -467,9 +387,13 @@
         },
         {
           "path": "tic_tac_toe/service.txt",
-          "bytes": 4892,
-          "crc": "3183134828",
+          "bytes": 4895,
+          "crc": "3693887704",
           "previous": [
+            {
+              "bytes": 4892,
+              "crc": "3183134828"
+            },
             {
               "bytes": 4840,
               "crc": "4098723943"
@@ -571,11 +495,125 @@
       "files": [
         {
           "path": "servers.txt",
-          "bytes": 1977,
-          "crc": "143824836"
+          "bytes": 2572,
+          "crc": "3478748094",
+          "previous": [
+            {
+              "bytes": 1977,
+              "crc": "143824836"
+            }
+          ]
         }
       ],
       "boot": true
+    },
+    {
+      "id": "pong",
+      "name": "Pong",
+      "entry": "pong.txt",
+      "files": [
+        {
+          "path": "pong.txt",
+          "bytes": 488,
+          "crc": "1404923510"
+        },
+        {
+          "path": "arcade/service.txt",
+          "bytes": 38795,
+          "crc": "3851885099",
+          "previous": [
+            {
+              "bytes": 38667,
+              "crc": "1976146612"
+            },
+            {
+              "bytes": 38661,
+              "crc": "2896638971"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "chess",
+      "name": "Chess",
+      "entry": "chess.txt",
+      "files": [
+        {
+          "path": "chess.txt",
+          "bytes": 494,
+          "crc": "723202160"
+        },
+        {
+          "path": "arcade/service.txt",
+          "bytes": 38795,
+          "crc": "3851885099",
+          "previous": [
+            {
+              "bytes": 38667,
+              "crc": "1976146612"
+            },
+            {
+              "bytes": 38661,
+              "crc": "2896638971"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "battleship",
+      "name": "Battleship",
+      "entry": "battleship.txt",
+      "files": [
+        {
+          "path": "battleship.txt",
+          "bytes": 524,
+          "crc": "1092295008"
+        },
+        {
+          "path": "arcade/service.txt",
+          "bytes": 38795,
+          "crc": "3851885099",
+          "previous": [
+            {
+              "bytes": 38667,
+              "crc": "1976146612"
+            },
+            {
+              "bytes": 38661,
+              "crc": "2896638971"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "oregon_trail",
+      "name": "Oregon Trail",
+      "entry": "oregon_trail.txt",
+      "files": [
+        {
+          "path": "oregon_trail.txt",
+          "bytes": 522,
+          "crc": "2762138496"
+        },
+        {
+          "path": "arcade/service.txt",
+          "bytes": 38795,
+          "crc": "3851885099",
+          "previous": [
+            {
+              "bytes": 38667,
+              "crc": "1976146612"
+            },
+            {
+              "bytes": 38661,
+              "crc": "2896638971"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

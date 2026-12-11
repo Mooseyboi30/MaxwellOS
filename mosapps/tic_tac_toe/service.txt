@@ -59,7 +59,7 @@ local service={dirty=false,snapshot=function() return "{}" end}
 function service.remote(sender,user,protocol,action,route,values)
  if protocol=="maxwellnet_discover_v3" then if action and action~="tic_tac_toe" then return end;return {api=3,name="Tic Tac Toe"} end
  if protocol~="maxwellnet_request_v3" or route~="tic_tac_toe" or not sender or not sender:isValid() or sender:getClass()~="starfall_processor" or not user or not user:isValid() or not user:isPlayer() then return end
- local key=user:steamID()..":"..sender:entIndex();local session=sessions[key]
+ local key=user:getSteamID()..":"..sender:entIndex();local session=sessions[key]
  if not session then if count(sessions)>=64 then return {title="Games full",message="Try another computer."} end;session={key=key,user=user,sender=sender};sessions[key]=session end
  session.lastSeen=timer.curtime()
  if timer.curtime()<(session.nextAction or 0) and action~="poll" and action~="leave" then action="poll" end

@@ -1,0 +1,143 @@
+--@author Maxwell the cat
+-- Included by the package generator after the established multiplayer rules.
+local NAMES={pong="Pong",chess="Chess",battleship="Battleship",trail="Oregon Trail"}
+local variant=options and options.variant or "pong"
+if not NAMES[variant] then error("Unknown game service") end
+local sessions={}
+local function count(t) local n=0;for _ in pairs(t) do n=n+1 end;return n end
+local function clean(value,n) return tostring(value or ""):gsub("%c"," "):sub(1,n or 100) end
+local function text(p,x,y,value,w,h) p.commands[#p.commands+1]={"text",x,y,w or 480-x,h or 20,237,244,251,clean(value,160)} end
+local function rect(p,x,y,w,h,r,g,b) p.commands[#p.commands+1]={"rect",x,y,w,h,r,g,b} end
+local function button(p,x,y,w,label,action,values) p.buttons[#p.buttons+1]={x,y,w,28,label,action,values or {}} end
+local function grid(p,x,y,w,h,cells,columns,rows,style,selected) p.commands[#p.commands+1]={"grid",x,y,w,h,40,60,80,cells,columns,rows,style,selected} end
+local function square(x,y,left,top,size,columns)
+ if type(x)~="number" or type(y)~="number" or x~=x or y~=y or x<left or y<top or x>=left+size or y>=top+size then return end
+ return math.floor((y-top)/(size/columns))*columns+math.floor((x-left)/(size/columns))+1
+end
+local function move(session,value)
+ local result=gameAction(session,"game_move",value,variant)
+ session.notice=type(result)=="string" and result~="ok" and result or nil
+end
+local function interact(session,action,values)
+ if action=="leave" or action=="game_leave" then closeGame(session);session.up=false;session.down=false;session.selected=nil;return end
+ if action=="blur" then session.up=false;session.down=false;return end
+ if action=="create" or action=="join" or action=="rematch" then
+  local result=gameAction(session,action=="create" and "game_create" or (action=="join" and "game_join" or "game_rematch"),values.lobby,variant)
+  session.notice=result~="ok" and result or nil;session.selected=nil
+ elseif action=="move" then move(session,values.value)
+ elseif action=="orientation" then session.vertical=not session.vertical
+ elseif action=="undo_ship" then move(session,301)
+ elseif action=="promotion" and type(values.value)=="number" and values.value>=0 and values.value<=3 then session.promotion=math.floor(values.value)
+ elseif action=="key" and variant=="pong" then
+  if values.key==KEY.W or values.key==KEY.UP then session.up=values.down==true
+  elseif values.key==KEY.S or values.key==KEY.DOWN then session.down=values.down==true end
+ elseif action=="pointer" and values.down==true and session.game then
+  if variant=="chess" then
+   local cell=square(values.x,values.y,12,56,224,8)
+   if cell and session.game.host~=session then cell=65-cell end
+   if cell then
+    if session.selected then move(session,session.selected*256+(cell-1)*4+(session.promotion or 0));session.selected=nil
+    else
+     local game=session.game;local piece=pieceAt(game.board,cell);local mark=session==game.host and "X" or "O"
+     if piece~="." and isWhite(piece)==(mark=="X") then session.selected=cell end
+    end
+   end
+  elseif variant=="battleship" then
+   local own=square(values.x,values.y,12,76,200,10)
+   local target=square(values.x,values.y,252,76,200,10)
+   if own then move(session,(session.vertical and 200 or 100)+own) elseif target then move(session,target) end
+  elseif variant=="pong" and type(values.y)=="number" then move(session,math.floor(math.max(32,math.min(268,(values.y-52)/0.75)))+100) end
+ end
+end
+local function render(session)
+ local snapshot=gameAction(session,"game_snapshot",-1,variant)
+ local game=snapshot.current
+ local p={title=NAMES[variant],commands={},buttons={},inputs={},message=session.notice or snapshot.notice or "",form=game and "game_"..game.id or "lobbies"}
+ if not game then
+  text(p,12,8,NAMES[variant].." lobbies");button(p,264,4,204,"Create lobby","create")
+  text(p,12,42,"Hosted by this computer. Choose a lobby to join.",456)
+  session.listPage=math.min(session.listPage or 0,math.max(0,math.ceil(#snapshot.matches/6)-1))
+  for i=session.listPage*6+1,math.min(#snapshot.matches,session.listPage*6+6) do
+   local match=snapshot.matches[i]
+   if match.open then button(p,12,76+((i-1)%6)*30,456,"Join #"..match.id.." / "..clean(match.host,24)..(match.players and " / "..match.players.." players" or ""),"join",{lobby=match.id})
+   else text(p,20,80+((i-1)%6)*30,"#"..match.id.." / "..clean(match.host,24).." / In progress",440) end
+  end
+  if #snapshot.matches==0 then text(p,20,112,"No lobbies yet. Click Create lobby to start.",440,40) end
+  if session.listPage>0 then button(p,12,280,132,"Previous","previous") end
+  if #snapshot.matches>(session.listPage+1)*6 then button(p,336,280,132,"Next","next") end
+  return p
+ end
+ text(p,12,4,NAMES[variant].." #"..game.id,340);button(p,364,0,104,"Leave","game_leave")
+ local status=game.winner~="" and (game.winner=="draw" and "Draw" or game.winner.." wins") or (variant=="trail" and "Party: "..#game.party.." / 4" or (game.guest=="" and "Waiting for another player" or "Turn: "..game.turn.." / You: "..game.mark))
+ text(p,12,30,status,456)
+ if variant=="chess" then
+  grid(p,12,56,224,224,game.mark=="O" and game.board:reverse() or game.board,8,8,"chess",session.selected and (game.mark=="O" and 65-session.selected or session.selected))
+  text(p,252,58,"You are "..(game.mark=="X" and "White (uppercase)" or "Black (lowercase)"),220,40)
+  text(p,252,96,session.selected and "Piece selected. Click its destination." or "Click a piece, then its destination.",220,40)
+  text(p,252,140,game.check and "Check!" or "Promotion piece:",220)
+  for i,value in ipairs({"Q","R","B","N"}) do button(p,252+(i-1)*54,162,48,value,"promotion",{value=i-1}) end
+  local history=game.moves or {};text(p,252,202,table.concat(history," "):sub(-120),220,68)
+ elseif variant=="battleship" then
+  text(p,12,54,"Your fleet / placed "..game.placed.." of 5",220)
+  text(p,252,54,"Target / Hits "..game.hits.." / Sunk "..game.sunk,220)
+  grid(p,12,76,200,200,game.fleet,10,10,"naval");grid(p,252,76,200,200,game.target,10,10,"naval")
+  button(p,12,284,96,"Undo ship","undo_ship");button(p,116,284,96,session.vertical and "Vertical" or "Horizontal","orientation")
+  text(p,228,284,game.ready and "Click the target grid to fire." or (game.nextShip==0 and "Fleet ready. Waiting for opponent." or "Place ship: "..game.nextShip.." squares"),244,34)
+  if not session.notice and game.lastShot~="" then p.message=game.lastShot end
+ elseif variant=="pong" then
+  local ball=game.pong;rect(p,20,52,440,225,19,38,52);rect(p,32,52+(ball.left-32)*0.75,8,48,104,222,192);rect(p,440,52+(ball.right-32)*0.75,8,48,104,222,192)
+  p.commands[#p.commands+1]={"motion",16+ball.x,49+ball.y*0.75,8,8,255,255,255,"",ball.vx,ball.vy*0.75}
+  text(p,190,56,ball.a.." : "..ball.b,100)
+  text(p,12,286,"Capture mouse, then hold W/S or Up/Down. First to 7.",456,34)
+  p.capture=true
+ elseif variant=="trail" then
+  if not game.trail then
+   text(p,16,72,"Expedition party: "..table.concat(game.party,", "),448,68)
+   if game.isHost then button(p,16,158,448,"Start expedition","move",{value=10}) else text(p,16,158,"Waiting for the host to start.",448) end
+  else
+   local state=game.trail
+   text(p,16,62,"Day "..state.day.." / "..state.miles.." miles / "..game.destination,448)
+   text(p,16,90,"Food "..state.food.." / Health "..state.health.." / Wagon "..state.wagon.." / $"..state.money,448)
+   text(p,16,118,state.result or ("Controller: "..game.controller),448)
+   text(p,16,146,state.event or "Choose an action for the party.",448,40)
+   for i,choice in ipairs(game.choices or {}) do button(p,16,190+(i-1)*29,448,choice,"move",{value=i}) end
+   if state.result then button(p,16,280,448,"Vote to restart expedition","rematch") end
+  end
+ end
+ if game.winner~="" and variant~="trail" then button(p,252,284,216,game.rematchRequested and "Waiting for rematch" or (game.opponentRequested and "Accept rematch" or "Request rematch"),"rematch") end
+ return p
+end
+local service={dirty=false,snapshot=function() return "{}" end}
+function service.remote(sender,user,protocol,action,route,values)
+ if protocol=="maxwellnet_discover_v3" then if action and action~=variant then return end;return {api=3,name=NAMES[variant]} end
+ if protocol~="maxwellnet_request_v3" or route~=variant or not sender or not sender:isValid() or sender:getClass()~="starfall_processor" or not user or not user:isValid() or not user:isPlayer() then return end
+ local key=user:getSteamID()..":"..sender:entIndex()
+ local session=sessions[key]
+ if not session then
+  if count(sessions)>=64 then return {title="Server full",message="Try another computer."} end
+  session={identity=user:getSteamID(),name=clean(user:getName(),24),owner=user,sender=sender,listPage=0};sessions[key]=session
+ end
+ session.expires=timer.curtime()+45
+ values=type(values)=="table" and values or {}
+ if action~="poll" and action~="leave" and action~="blur" and action~="key" and timer.curtime()<(session.nextAction or 0) then action="poll" end
+ if action~="poll" then session.nextAction=timer.curtime()+0.05 end
+ if action=="next" then session.listPage=math.min(2,session.listPage+1) elseif action=="previous" then session.listPage=math.max(0,session.listPage-1) else interact(session,action,values) end
+ return render(session)
+end
+local nextCleanup,lastStep=0,timer.curtime()
+function service.tick(active)
+ local now=timer.curtime()
+ if now>=nextCleanup then
+  nextCleanup=now+2
+  for key,session in pairs(sessions) do if session.expires<now or not session.owner:isValid() or not session.sender:isValid() then closeGame(session);sessions[key]=nil end end
+ end
+ if active==false then lastStep=now;for _,session in pairs(sessions) do session.up=false;session.down=false end;return end
+ local steps=math.min(4,math.floor((now-lastStep)/0.05));if steps<=0 then return end;lastStep=now
+ for _=1,steps do
+  for _,session in pairs(sessions) do if session.game and session.game.pong then
+   if session.up~=session.down then move(session,session.up and 1 or 2) end
+  end end
+  pongStep()
+ end
+end
+return service
