@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "release": "2.7",
+  "release": "2.8",
   "packages": {
     "classic_runtime": {
       "files": [
@@ -37,7 +37,13 @@
         {
           "path": "_legacy/runtime_07.txt",
           "bytes": 19629,
-          "crc": "2013924302"
+          "crc": "2013924302",
+          "previous": [
+            {
+              "bytes": 19573,
+              "crc": "3231263518"
+            }
+          ]
         }
       ]
     }
@@ -54,7 +60,13 @@
         {
           "path": "classic_music.txt",
           "bytes": 866,
-          "crc": "3559339258"
+          "crc": "3559339258",
+          "previous": [
+            {
+              "bytes": 617,
+              "crc": "1393957432"
+            }
+          ]
         }
       ],
       "essential": 4
@@ -70,7 +82,13 @@
         {
           "path": "classic_hud.txt",
           "bytes": 824,
-          "crc": "1081195661"
+          "crc": "1081195661",
+          "previous": [
+            {
+              "bytes": 588,
+              "crc": "2948519828"
+            }
+          ]
         }
       ]
     },
@@ -85,7 +103,13 @@
         {
           "path": "classic_payments.txt",
           "bytes": 869,
-          "crc": "3021176386"
+          "crc": "3021176386",
+          "previous": [
+            {
+              "bytes": 633,
+              "crc": "1082461619"
+            }
+          ]
         }
       ]
     },
@@ -100,7 +124,13 @@
         {
           "path": "classic_contracts.txt",
           "bytes": 876,
-          "crc": "4231006664"
+          "crc": "4231006664",
+          "previous": [
+            {
+              "bytes": 642,
+              "crc": "543507113"
+            }
+          ]
         }
       ]
     },
@@ -115,7 +145,13 @@
         {
           "path": "classic_changelog.txt",
           "bytes": 883,
-          "crc": "3728871992"
+          "crc": "3728871992",
+          "previous": [
+            {
+              "bytes": 642,
+              "crc": "831989452"
+            }
+          ]
         }
       ]
     },
@@ -130,7 +166,13 @@
         {
           "path": "classic_files.txt",
           "bytes": 845,
-          "crc": "275056748"
+          "crc": "275056748",
+          "previous": [
+            {
+              "bytes": 606,
+              "crc": "12398291"
+            }
+          ]
         }
       ],
       "essential": 3
@@ -146,7 +188,13 @@
         {
           "path": "classic_pong.txt",
           "bytes": 835,
-          "crc": "1463245207"
+          "crc": "1463245207",
+          "previous": [
+            {
+              "bytes": 597,
+              "crc": "4167503814"
+            }
+          ]
         }
       ]
     },
@@ -161,7 +209,13 @@
         {
           "path": "classic_squadron.txt",
           "bytes": 880,
-          "crc": "3889534710"
+          "crc": "3889534710",
+          "previous": [
+            {
+              "bytes": 638,
+              "crc": "2985285383"
+            }
+          ]
         }
       ]
     },
@@ -176,7 +230,13 @@
         {
           "path": "classic_mines.txt",
           "bytes": 859,
-          "crc": "2386842895"
+          "crc": "2386842895",
+          "previous": [
+            {
+              "bytes": 612,
+              "crc": "3690605594"
+            }
+          ]
         }
       ]
     },
@@ -191,7 +251,13 @@
         {
           "path": "classic_chess.txt",
           "bytes": 849,
-          "crc": "1782063311"
+          "crc": "1782063311",
+          "previous": [
+            {
+              "bytes": 606,
+              "crc": "2373299001"
+            }
+          ]
         }
       ]
     },
@@ -206,7 +272,13 @@
         {
           "path": "classic_battleship.txt",
           "bytes": 900,
-          "crc": "141915986"
+          "crc": "141915986",
+          "previous": [
+            {
+              "bytes": 651,
+              "crc": "1539100323"
+            }
+          ]
         }
       ]
     },
@@ -221,7 +293,13 @@
         {
           "path": "classic_trail.txt",
           "bytes": 860,
-          "crc": "766297650"
+          "crc": "766297650",
+          "previous": [
+            {
+              "bytes": 613,
+              "crc": "533034932"
+            }
+          ]
         }
       ]
     },
@@ -236,7 +314,13 @@
         {
           "path": "classic_notifications.txt",
           "bytes": 926,
-          "crc": "1149034330"
+          "crc": "1149034330",
+          "previous": [
+            {
+              "bytes": 678,
+              "crc": "1790524315"
+            }
+          ]
         }
       ]
     },
@@ -251,7 +335,13 @@
         {
           "path": "classic_profile.txt",
           "bytes": 887,
-          "crc": "1823452645"
+          "crc": "1823452645",
+          "previous": [
+            {
+              "bytes": 633,
+              "crc": "1273631652"
+            }
+          ]
         }
       ]
     },
@@ -266,7 +356,13 @@
         {
           "path": "classic_dashboard.txt",
           "bytes": 899,
-          "crc": "826120289"
+          "crc": "826120289",
+          "previous": [
+            {
+              "bytes": 647,
+              "crc": "2185905000"
+            }
+          ]
         }
       ]
     },
@@ -281,7 +377,13 @@
         {
           "path": "classic_credits.txt",
           "bytes": 871,
-          "crc": "3584950030"
+          "crc": "3584950030",
+          "previous": [
+            {
+              "bytes": 624,
+              "crc": "1443272920"
+            }
+          ]
         }
       ]
     },
@@ -293,12 +395,40 @@
         {
           "path": "rework_chatrooms.txt",
           "bytes": 754,
-          "crc": "3446842906"
+          "crc": "3446842906",
+          "previous": [
+            {
+              "bytes": 324,
+              "crc": "2711554394"
+            },
+            {
+              "bytes": 324,
+              "crc": "862609811"
+            },
+            {
+              "bytes": 305,
+              "crc": "1844212311"
+            },
+            {
+              "bytes": 282,
+              "crc": "2733784894"
+            }
+          ]
         },
         {
           "path": "chatrooms/service.txt",
           "bytes": 11395,
-          "crc": "2478343893"
+          "crc": "2478343893",
+          "previous": [
+            {
+              "bytes": 10972,
+              "crc": "478944849"
+            },
+            {
+              "bytes": 5569,
+              "crc": "3558630303"
+            }
+          ]
         }
       ],
       "essential": 1
@@ -311,7 +441,13 @@
         {
           "path": "rework_tic_tac_toe.txt",
           "bytes": 550,
-          "crc": "529492160"
+          "crc": "529492160",
+          "previous": [
+            {
+              "bytes": 288,
+              "crc": "2650344443"
+            }
+          ]
         }
       ]
     },
@@ -323,7 +459,13 @@
         {
           "path": "website_maker.txt",
           "bytes": 11730,
-          "crc": "3368825741"
+          "crc": "3368825741",
+          "previous": [
+            {
+              "bytes": 11262,
+              "crc": "1484910427"
+            }
+          ]
         }
       ],
       "essential": 2
@@ -336,7 +478,13 @@
         {
           "path": "counter.txt",
           "bytes": 2250,
-          "crc": "369796155"
+          "crc": "369796155",
+          "previous": [
+            {
+              "bytes": 2057,
+              "crc": "3172797556"
+            }
+          ]
         }
       ]
     }
