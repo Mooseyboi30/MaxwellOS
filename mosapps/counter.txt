@@ -1,3 +1,9 @@
+--[[MOS_ABOUT
+A simple counter app. Increase or decrease the number and save it locally.
+
+A small example of a downloadable MaxwellOS app with its own saved state.
+]]
+--@author Maxwell the cat
 -- MaxwellOS installable app. Put this file in MaxwellOS/mosapps or starfall/mosapps.
 -- The module receives its app context as the first chunk argument.
 local api = ...

@@ -1,3 +1,10 @@
+--[[MOS_ABOUT
+HL2 Music Player
+
+Play Half-Life 2 tracks.
+
+Uses the optional shared classic runtime, downloaded with this app. Room features connect to an original MaxwellOS chatroom server; the connection screen opens inside the app when needed.
+]]
 --@author Maxwell the cat
 -- Optional classic app; its shared compatibility engine is downloaded on demand.
 return {

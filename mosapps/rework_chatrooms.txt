@@ -1,3 +1,10 @@
+--[[MOS_ABOUT
+Create your own chatroom servers, chat with other players, and find servers hosted by other computers.
+
+Use Create server at the top right to start hosting. Names, descriptions, and recent messages save automatically. Edit server lets the owner rename a server or clear its history.
+
+No separate server chip is needed. Hosting continues when the app window closes while your computer is powered on and signed in.
+]]
 --@author Maxwell the cat
 -- Optional MaxwellOS Rework app. Install into sf_filedata/mosapps.
 return {

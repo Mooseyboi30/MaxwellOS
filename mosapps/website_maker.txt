@@ -1,3 +1,10 @@
+--[[MOS_ABOUT
+Build a MaxwellNET website with text, colored panels, links, and up to six pages. Edit element positions, sizes, and RGB colors, then preview your design.
+
+Open Project to save or load your work, name your site, and export its website chip. Import the exported .txt from garrysmod/data/sf_filedata into Starfall and upload it. Find your site in Website Viewer.
+
+This app runs independently of the classic runtime. Saved projects reopen automatically.
+]]
 --@author Maxwell the cat
 -- Standalone MaxwellNET API 3 website editor; no classic runtime required.
 local function validId(value) return type(value)=="string" and #value>0 and #value<=24 and value:match("^[%w_-]+$") end
