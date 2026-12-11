@@ -24,3 +24,6 @@ Use App Downloader for complete packages and dependencies. Paint, Calculator, Se
 
 
 App icons live in a `MOS_ICON` long-comment block in the app source, using `--[=[MOS_ICON` and `]=]` delimiters. The JSON drawing contains `size: 32` and a `commands` array of bounded `rect`, `line` and `circle` commands with RGB colors. Icon data travels with the app, and does not need a separate image or catalog entry.
+
+
+Chatrooms now supports saved channels and owner moderation through Manage server, including kicks, persistent bans/mutes and optional room passwords. Background channel messages feed the OS notification bell. `os_release.json` publishes only release-version metadata; the OS core is not distributed here.

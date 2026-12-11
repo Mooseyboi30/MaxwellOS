@@ -2,19 +2,48 @@
 return function(saved)
     local rooms,sessions={},{}
     local service={dirty=true}
-    local function clean(v,n) return type(v)=="string" and v:gsub("%c"," "):sub(1,n) or "" end
+    local function clean(v,n) return type(v)=="string" and v:sub(1,n):gsub("%c"," ") or "" end
     local function count(t) local n=0;for _ in pairs(t) do n=n+1 end;return n end
-    local ok,data=pcall(json.decode,saved or "")
-    if ok and type(data)=="table" then
-        for i,r in ipairs(data) do
-            if i>6 then break end
-            if type(r)=="table" then
-                rooms[i]={name=clean(r.name,28),description=clean(r.description,90),messages={},members={}}
-                for j,m in ipairs(type(r.messages)=="table" and r.messages or {}) do if j>8 then break end;rooms[i].messages[j]=clean(m,120) end
+    local function channel(room,id)
+        for _,item in ipairs(room.channels) do if item.id==id then return item end end
+        return room.channels[1]
+    end
+    local function map(source)
+        local out={};local n=0
+        for key,name in pairs(type(source)=="table" and source or {}) do
+            if n>=32 then break end
+            if type(key)=="string" and #key<=64 and key:match("^[%w_:.-]+$") and type(name)=="string" then out[key]=clean(name,24);n=n+1 end
+        end
+        return out
+    end
+    local function restore(raw)
+        local room={name=clean(raw.name,28),description=clean(raw.description,90),channels={},members={},bans=map(raw.bans),mutes=map(raw.mutes),kicks={},nextMessage=math.max(0,math.min(999999000,tonumber(raw.nextMessage) or 0)),nextChannel=2}
+        local data=type(raw.channels)=="table" and raw.channels or {{id=1,name="General",messages=raw.messages or {}}}
+        local seen={}
+        for _,entry in ipairs(data) do
+            if #room.channels>=6 then break end
+            local id=type(entry)=="table" and tonumber(entry.id)
+            if id and id>=1 and id<=100000 and id%1==0 and not seen[id] then
+                seen[id]=true;local c={id=id,name=id==1 and "General" or clean(entry.name,24),messages={},ids={},senders={}}
+                for i,message in ipairs(type(entry.messages)=="table" and entry.messages or {}) do
+                    if i>8 then break end
+                    room.nextMessage=room.nextMessage+1;c.messages[i]=clean(message,120)
+                    c.ids[i]=room.nextMessage;c.senders[i]=clean(type(entry.senders)=="table" and entry.senders[i] or "",64)
+                end
+                room.channels[#room.channels+1]=c;room.nextChannel=math.max(room.nextChannel,id+1)
             end
         end
+        if not seen[1] then if #room.channels>=6 then table.remove(room.channels) end;table.insert(room.channels,1,{id=1,name="General",messages={},ids={},senders={}}) end
+        table.sort(room.channels,function(a,b) return a.id<b.id end)
+        room.messages=room.channels[1].messages
+        if type(raw.passwordHash)=="string" and raw.passwordHash:match("^%x+$") and #raw.passwordHash==64 and type(raw.passwordSalt)=="string" and #raw.passwordSalt==64 then room.passwordHash=raw.passwordHash;room.passwordSalt=raw.passwordSalt end
+        return room
     end
-    local function leave(s) if rooms[s.room] then rooms[s.room].members[s.key]=nil end;s.room=nil;s.view=nil;s.confirm=nil;s.history=0 end
+    local ok,data=pcall(json.decode,saved or "")
+    if ok and type(data)=="table" then
+        for i,r in ipairs(data) do if i>6 then break end;if type(r)=="table" then rooms[i]=restore(r) end end
+    end
+    local function leave(s) if rooms[s.room] then rooms[s.room].members[s.key]=nil end;s.room=nil;s.view=nil;s.confirm=nil;s.history=0;s.channel=1;s.channelSeen={};s.joinRoom=nil end
     local colors={base={16,22,32},panel={24,33,47},card={29,41,57},line={43,58,76},ink={237,244,251},muted={155,177,196},accent={104,222,192},danger={255,154,154}}
     local function box(p,x,y,w,h,tone)
         local c=colors[tone];p.commands[#p.commands+1]={"rect",x,y,w,h,c[1],c[2],c[3]}
@@ -23,10 +52,15 @@ return function(saved)
         local c=colors[tone or "ink"];p.commands[#p.commands+1]={"text",x,y,w or 480-x,h or 20,c[1],c[2],c[3],v}
     end
     local function button(p,x,y,w,label,action,values) p.buttons[#p.buttons+1]={x,y,w,26,label,action,values or {}} end
-    local function field(p,x,y,w,label,id,value) p.inputs[#p.inputs+1]={x,y,w,30,label,id,value} end
+    local function field(p,x,y,w,label,id,value,secret) p.inputs[#p.inputs+1]={x,y,w,30,label,id,value,secret==true} end
     local function short(v,n) return #v>n and v:sub(1,n-3).."..." or v end
     function service.snapshot()
-        local out={};for _,r in ipairs(rooms) do out[#out+1]={name=r.name,description=r.description,messages=r.messages} end;return json.encode(out)
+        local out={}
+        for _,r in ipairs(rooms) do
+            local channels={};for _,c in ipairs(r.channels) do channels[#channels+1]={id=c.id,name=c.name,messages=c.messages,senders=c.senders} end
+            out[#out+1]={name=r.name,description=r.description,messages=r.messages,channels=channels,bans=r.bans,mutes=r.mutes,passwordHash=r.passwordHash,passwordSalt=r.passwordSalt,nextMessage=r.nextMessage}
+        end
+        return json.encode(out)
     end
     function service.remote(sender,user,protocol,action,route,values)
         if protocol=="maxwellnet_discover_v3" then if action and action~="chatrooms" then return end;return {api=3,name="Chatrooms"} end
@@ -37,12 +71,12 @@ return function(saved)
         s.seen=timer.curtime();values=type(values)=="table" and values or {}
         if action~="poll" and action~="leave" then if timer.curtime()<(s.nextAction or 0) then action="poll" else s.nextAction=timer.curtime()+0.15 end end
         local admin=user==owner()
-        s.notice=nil
+        s.notice=s.pendingNotice;s.pendingNotice=nil
         if action=="new" and admin and #rooms>=6 then s.notice="Six servers saved. Open a server and use Edit server to delete one first." end
-        s.history=s.history or 0;s.compose=s.compose or 0;s.listPage=s.listPage or 0
+        s.history=s.history or 0;s.compose=s.compose or 0;s.listPage=s.listPage or 0;s.channel=s.channel or 1;s.channelSeen=s.channelSeen or {}
         if action=="leave" or action=="room_leave" then leave(s)
         elseif action=="new" and admin and #rooms<6 then s.view="create";s.confirm=nil
-        elseif action=="cancel" then s.view=nil;s.confirm=nil
+        elseif action=="cancel" then s.view=nil;s.confirm=nil;s.confirmChannel=nil
         elseif action=="edit" and admin and rooms[s.room] then s.view="edit";s.confirm=nil
         elseif action=="older" then s.history=math.min(3,s.history+1)
         elseif action=="newer" then s.history=math.max(0,s.history-1)
@@ -50,26 +84,151 @@ return function(saved)
         elseif action=="previous_servers" then s.listPage=math.max(0,s.listPage-1)
         elseif (action=="delete" or action=="clear") and admin and rooms[s.room] then s.confirm=action;s.view="confirm"
         elseif action=="create" and admin and #rooms<6 then
-            rooms[#rooms+1]={name=clean(values.name,28),description=clean(values.description,90),messages={},members={}}
+            rooms[#rooms+1]=restore({name=values.name,description=values.description})
             if rooms[#rooms].name=="" then rooms[#rooms].name="New server" end
             leave(s);s.room=#rooms;rooms[s.room].members[key]=true;service.dirty=true;s.compose=s.compose+1
-        elseif action=="join" and type(values.room)=="number" and rooms[values.room] then leave(s);s.room=values.room;rooms[s.room].members[key]=true;s.compose=s.compose+1
+        elseif (action=="join" or action=="join_password") and type(values.room)=="number" and values.room>=1 and values.room<=#rooms and values.room%1==0 and rooms[values.room] then
+            local target=rooms[values.room];local identity=user:getSteamID()
+            if target.bans[identity] and not admin then s.notice="You are banned from this server."
+            elseif (target.kicks[identity] or 0)>timer.curtime() and not admin then s.notice="You were kicked. Wait before rejoining."
+            elseif target.passwordHash and not admin then
+                if timer.curtime()<(s.nextJoin or 0) then s.notice="Wait before trying the password again."
+                elseif type(values.password)=="string" and #values.password<=64 and bit and bit.sha256 and bit.sha256(target.passwordSalt..":"..values.password)==target.passwordHash then
+                    leave(s);s.room=values.room;target.members[key]=true;s.compose=s.compose+1;s.channelSeen[1]=target.nextMessage
+                else s.nextJoin=timer.curtime()+2;s.joinRoom=values.room;s.view="join";s.notice=action=="join_password" and "Incorrect password." or "This server requires a password." end
+            else leave(s);s.room=values.room;target.members[key]=true;s.compose=s.compose+1;s.channelSeen[1]=target.nextMessage end
         elseif action=="save" and admin and rooms[s.room] then
             local r=rooms[s.room];local name=clean(values.name,28);if name~="" then r.name=name end;r.description=clean(values.description,90);service.dirty=true;s.view=nil
-        elseif action=="confirm_clear" and admin and s.confirm=="clear" and rooms[s.room] then rooms[s.room].messages={};service.dirty=true;s.view=nil;s.confirm=nil;s.history=0
+        elseif action=="confirm_clear" and admin and s.confirm=="clear" and rooms[s.room] then
+            local c=channel(rooms[s.room],s.channel);c.messages={};c.ids={};c.senders={}
+            rooms[s.room].messages=rooms[s.room].channels[1].messages;service.dirty=true;s.view=nil;s.confirm=nil;s.history=0
         elseif action=="confirm_delete" and admin and s.confirm=="delete" and rooms[s.room] then
             local id=s.room;table.remove(rooms,id)
             for _,other in pairs(sessions) do
                 if other.room==id then other.room=nil;other.view=nil;other.confirm=nil
                 elseif other.room and other.room>id then other.room=other.room-1;other.view=nil;other.confirm=nil end
             end;service.dirty=true
+        elseif action=="manage" and admin and rooms[s.room] then s.view="manage"
+        elseif action=="channels" and admin and rooms[s.room] then s.view="channels";s.editChannel=nil
+        elseif action=="channel_new" and admin then s.editChannel=nil
+        elseif action=="channel_edit" and admin and rooms[s.room] then s.editChannel=channel(rooms[s.room],values.channel).id
+        elseif action=="channel_save" and admin and rooms[s.room] then
+            local r=rooms[s.room];local name=clean(values.channelName,24):gsub("^%s+",""):gsub("%s+$","")
+            local duplicate=false;for _,c in ipairs(r.channels) do if c.name:lower()==name:lower() and c.id~=s.editChannel then duplicate=true end end
+            if name=="" or duplicate then s.notice="Use a unique channel name."
+            elseif s.editChannel==1 then s.notice="General is the default channel."
+            elseif s.editChannel then channel(r,s.editChannel).name=name;service.dirty=true
+            elseif #r.channels<6 then local id=r.nextChannel;r.nextChannel=id+1;r.channels[#r.channels+1]={id=id,name=name,messages={},ids={},senders={}};s.editChannel=id;service.dirty=true
+            else s.notice="Six channels maximum." end
+        elseif action=="channel_delete" and admin and rooms[s.room] and s.editChannel and s.editChannel~=1 then s.confirmChannel=s.editChannel;s.view="channel_delete"
+        elseif action=="confirm_channel_delete" and admin and rooms[s.room] and s.confirmChannel and s.confirmChannel~=1 then
+            local r=rooms[s.room]
+            for i,c in ipairs(r.channels) do if c.id==s.confirmChannel then table.remove(r.channels,i);break end end
+            for _,other in pairs(sessions) do if other.room==s.room and other.channel==s.confirmChannel then other.channel=1;other.history=0 end end
+            s.editChannel=nil;s.confirmChannel=nil;s.view="channels";service.dirty=true
+        elseif action=="channel" and rooms[s.room] then
+            local c=channel(rooms[s.room],values.channel);s.channel=c.id;s.history=0;s.compose=s.compose+1
+            if not s.channelSeen[c.id] then s.channelSeen[c.id]=rooms[s.room].nextMessage end
+        elseif action=="ack_events" and rooms[s.room] then
+            local scope="room"..s.room.."_channel"..s.channel
+            if values.scope==scope and type(values.ack)=="number" then s.channelSeen[s.channel]=math.max(s.channelSeen[s.channel] or 0,math.min(rooms[s.room].nextMessage,math.floor(values.ack))) end
+        elseif action=="moderate" and admin and rooms[s.room] then s.view="moderate";s.modTab="members";s.modPage=0
+        elseif action=="mod_tab" and admin then s.modTab=values.tab=="bans" and "bans" or "members";s.modPage=0
+        elseif action=="mod_next" and admin then s.modPage=math.min(21,(s.modPage or 0)+1)
+        elseif action=="mod_previous" and admin then s.modPage=math.max(0,(s.modPage or 0)-1)
+        elseif (action=="kick" or action=="ban" or action=="mute" or action=="unban") and admin and rooms[s.room] and type(values.target)=="string" and values.target~=owner():getSteamID() then
+            local r=rooms[s.room];local target=values.target;local name
+            for _,other in pairs(sessions) do if other.room==s.room and other.user:getSteamID()==target then name=clean(other.user:getName(),24);break end end
+            if action=="unban" then r.bans[target]=nil;service.dirty=true
+            elseif name then
+                if action=="mute" then
+                    if r.mutes[target] then r.mutes[target]=nil elseif count(r.mutes)<32 then r.mutes[target]=name end;service.dirty=true
+                else
+                    if action=="ban" and count(r.bans)>=32 then s.notice="Ban list full. Unban someone first."
+                    else
+                        if action=="ban" then r.bans[target]=name;service.dirty=true else r.kicks[target]=timer.curtime()+30 end
+                        for _,other in pairs(sessions) do if other.room==s.room and other.user:getSteamID()==target then leave(other);other.pendingNotice=action=="ban" and "You were banned from the server." or "You were kicked from the server." end end
+                    end
+                end
+            end
+        elseif action=="access" and admin and rooms[s.room] then s.view="access"
+        elseif action=="set_password" and admin and rooms[s.room] then
+            local password=type(values.roomPassword)=="string" and values.roomPassword or ""
+            if #password<4 or #password>64 then s.notice="Use a password with 4-64 characters."
+            elseif not bit or not bit.sha256 then s.notice="Password hashing is unavailable on this server."
+            else local r=rooms[s.room];r.passwordSalt=bit.sha256(tostring(timer.curtime())..tostring(math.random(1,1000000000))..owner():getSteamID());r.passwordHash=bit.sha256(r.passwordSalt..":"..password);service.dirty=true;s.view="manage" end
+        elseif action=="clear_password" and admin and rooms[s.room] then rooms[s.room].passwordHash=nil;rooms[s.room].passwordSalt=nil;service.dirty=true;s.view="manage"
         elseif action=="send" and rooms[s.room] and timer.curtime()>=(s.nextMessage or 0) then
-            local message=clean(values.message,90)
-            if message~="" then local r=rooms[s.room];r.messages[#r.messages+1]=clean(user:getName(),24)..": "..message;if #r.messages>8 then table.remove(r.messages,1) end;s.nextMessage=timer.curtime()+0.75;service.dirty=true;s.compose=s.compose+1;s.history=0 end
+            local r=rooms[s.room];local message=clean(values.message,90);local c=channel(r,s.channel)
+            if r.mutes[user:getSteamID()] and not admin then s.notice="You are muted in this server."
+            elseif message~="" then
+                s.nextMessage=timer.curtime()+0.75;r.nextMessage=r.nextMessage+1
+                c.messages[#c.messages+1]=clean(user:getName(),24)..": "..message;c.ids[#c.ids+1]=r.nextMessage;c.senders[#c.senders+1]=user:getSteamID()
+                if #c.messages>8 then table.remove(c.messages,1);table.remove(c.ids,1);table.remove(c.senders,1) end
+                r.messages=r.channels[1].messages;service.dirty=true;s.compose=s.compose+1;s.history=0
+            end
         end
-        local p={title="Chatrooms",message=s.notice or "",commands={},buttons={},inputs={}};local r=rooms[s.room]
+        local p={title="Chatrooms",message=s.notice or "",commands={},buttons={},inputs={},events={}};local r=rooms[s.room]
         box(p,0,0,480,320,"base")
-        if admin and (s.view=="create" or (r and s.view=="edit")) then
+        if s.view=="join" and rooms[s.joinRoom] then
+            local target=rooms[s.joinRoom];p.form="join_"..s.joinRoom
+            text(p,24,28,"Join "..target.name,432,22,"accent");text(p,24,68,"Enter this server's access password.",432,34,"muted")
+            field(p,24,120,432,"Server password","password","",true)
+            button(p,24,176,208,"Join server","join_password",{room=s.joinRoom});button(p,248,176,208,"Cancel","cancel")
+        elseif admin and r and s.view=="manage" then
+            p.form="manage_"..s.room
+            text(p,16,14,"Manage "..short(r.name,22),306,22,"accent");button(p,336,10,128,"Back to chat","cancel")
+            button(p,16,72,448,"Edit server details","edit");button(p,16,120,448,"Manage channels","channels")
+            button(p,16,168,448,"Members and bans","moderate");button(p,16,216,448,"Access password","access")
+            text(p,16,270,"Changes and moderation apply to this server only.",448,34,"muted")
+        elseif admin and r and s.view=="access" then
+            p.form="access_"..s.room
+            text(p,16,16,"Server access",300,22,"accent");button(p,336,10,128,"Back to chat","cancel")
+            text(p,16,70,r.passwordHash and "Password protection is on." or "Anyone can join this server.",448,34)
+            field(p,16,120,448,"New room password (4-64 characters)","roomPassword","",true)
+            button(p,16,176,216,"Set password","set_password");button(p,248,176,216,"Remove password","clear_password")
+            text(p,16,232,"Existing members stay connected. New joins need the password.",448,51,"muted")
+        elseif admin and r and s.view=="channels" then
+            local editing=s.editChannel and channel(r,s.editChannel)
+            p.form="channels_"..s.room.."_"..tostring(s.editChannel or "new")
+            text(p,16,14,"Manage channels",300,22,"accent");button(p,336,10,128,"Back to chat","cancel")
+            for i,item in ipairs(r.channels) do button(p,16,70+(i-1)*32,144,"# "..short(item.name,16),"channel_edit",{channel=item.id}) end
+            text(p,176,70,editing and "Selected channel" or "New channel",288,20,"muted")
+            field(p,176,100,288,"Channel name","channelName",editing and editing.name or "")
+            button(p,176,148,132,"New channel","channel_new");button(p,320,148,144,editing and "Save name" or "Create channel","channel_save")
+            if editing and editing.id~=1 then button(p,176,196,288,"Delete this channel","channel_delete") end
+            text(p,176,244,editing and editing.id==1 and "General is the default channel and cannot be renamed or deleted." or "Each channel keeps its own message history.",288,68,"muted")
+        elseif admin and r and s.view=="channel_delete" then
+            p.form="delete_channel_"..s.room.."_"..tostring(s.confirmChannel)
+            text(p,24,44,"Delete channel and its messages?",432,40,"danger")
+            text(p,24,108,channel(r,s.confirmChannel).name,432,22)
+            text(p,24,148,"Members will return to General. This cannot be undone.",432,51,"muted")
+            button(p,24,224,208,"Cancel","cancel");button(p,248,224,208,"Delete channel","confirm_channel_delete")
+        elseif admin and r and s.view=="moderate" then
+            p.form="moderation_"..s.room.."_"..(s.modTab or "members")
+            text(p,16,14,"Members and bans",300,22,"accent");button(p,336,10,128,"Back to chat","cancel")
+            button(p,16,44,144,"Members","mod_tab",{tab="members"});button(p,172,44,144,"Bans","mod_tab",{tab="bans"})
+            local entries={};local seen={}
+            if s.modTab=="bans" then for id,name in pairs(r.bans) do entries[#entries+1]={id=id,name=name} end
+            else for _,other in pairs(sessions) do
+                local id=other.user:getSteamID()
+                if other.room==s.room and not seen[id] then seen[id]=true;entries[#entries+1]={id=id,name=clean(other.user:getName(),24)} end
+            end end
+            table.sort(entries,function(a,b) return a.name==b.name and a.id<b.id or a.name<b.name end)
+            local pages=math.max(1,math.ceil(#entries/3));s.modPage=math.max(0,math.min(s.modPage or 0,pages-1))
+            for i=s.modPage*3+1,math.min(#entries,s.modPage*3+3) do
+                local entry=entries[i];local y=86+((i-1)%3)*60
+                text(p,16,y,entry.name,188,20);text(p,16,y+32,entry.id,448,20,"muted")
+                if s.modTab=="bans" then button(p,336,y,128,"Unban","unban",{target=entry.id})
+                elseif entry.id==owner():getSteamID() then text(p,248,y,"Server owner",216,20,"accent")
+                else
+                    button(p,208,y,76,"Kick","kick",{target=entry.id});button(p,292,y,76,"Ban","ban",{target=entry.id})
+                    button(p,376,y,88,r.mutes[entry.id] and "Unmute" or "Mute","mute",{target=entry.id})
+                end
+            end
+            if #entries==0 then text(p,16,112,s.modTab=="bans" and "No banned players." or "No members online.",448,22,"muted") end
+            button(p,16,282,104,"Previous","mod_previous");text(p,164,286,(s.modPage+1).." / "..pages,120,20,"muted");button(p,360,282,104,"Next","mod_next")
+        elseif admin and (s.view=="create" or (r and s.view=="edit")) then
             local editing=s.view=="edit";p.form=editing and "edit_"..s.room or "create"
             box(p,12,12,456,296,"panel");box(p,12,12,4,42,"accent")
             text(p,28,22,editing and "Server settings" or "Create a server",320)
@@ -89,32 +248,35 @@ return function(saved)
             text(p,44,142,s.confirm=="delete" and "The server and its saved messages will be removed for everyone." or "All saved messages in this server will be removed.",392,51,"muted")
             button(p,44,220,188,"Cancel","cancel");button(p,244,220,188,s.confirm=="delete" and "Delete server" or "Clear history",s.confirm=="delete" and "confirm_delete" or "confirm_clear")
         elseif r then
-            p.form="chat_"..s.room.."_"..s.compose
+            local c=channel(r,s.channel);s.channel=c.id
+            p.form="chat_"..s.room.."_"..c.id.."_"..s.compose
             box(p,0,0,144,320,"panel");box(p,143,0,1,320,"line")
-            text(p,12,14,"SERVERS",120,20,"accent")
-            for i,room in ipairs(rooms) do
-                if i==s.room then box(p,6,40+(i-1)*30,132,28,"accent") end
-                button(p,10,42+(i-1)*30,124,(i==s.room and "> " or "")..short(room.name,16),"join",{room=i})
+            text(p,12,14,"CHANNELS",120,20,"accent")
+            for i,item in ipairs(r.channels) do
+                if item.id==s.channel then box(p,6,40+(i-1)*30,132,28,"accent") end
+                button(p,10,42+(i-1)*30,124,"# "..short(item.name,15),"channel",{channel=item.id})
             end
             if admin and #rooms<6 then button(p,10,220,124,"Create server","new") end
-            if admin then button(p,10,250,124,"Edit server","edit") end
+            if admin then button(p,10,250,124,"Manage","manage") end
             button(p,10,282,124,"Server list","room_leave")
-            text(p,158,12,r.name,310,22);text(p,158,38,short(r.description~="" and r.description or "A place to talk together.",46),310,20,"muted")
-            s.history=math.min(s.history,math.max(0,math.ceil(#r.messages/2)-1))
-            local finish=math.max(0,#r.messages-s.history*2);local first=math.max(1,finish-1)
+            text(p,158,12,r.name,172,22);if admin then button(p,332,6,142,"Manage server","manage") end;
+            text(p,158,38,"# "..c.name,310,20,"accent")
+            s.history=math.min(s.history,math.max(0,math.ceil(#c.messages/2)-1))
+            local finish=math.max(0,#c.messages-s.history*2);local first=math.max(1,finish-1)
             if s.history>0 then button(p,158,64,76,"Newer","newer") end
             if first>1 then button(p,240,64,76,"Older","older") end
             text(p,326,68,count(r.members).." online",146,20,"accent")
-            if #r.messages==0 then
+            if #c.messages==0 then
                 text(p,176,142,"Start the conversation",280,22)
                 text(p,176,174,"Say hello. Your latest messages will be here next time.",274,51,"muted")
             end
             for index=first,finish do
-                local y=96+(index-first)*88;local message=r.messages[index]
+                local y=96+(index-first)*88;local message=c.messages[index]
                 local author,body=message:match("^(.-): (.*)$");author=author or "Message";body=body or message
                 box(p,154,y,320,86,"card");text(p,164,y+3,author,300,17,"accent");text(p,164,y+20,body,300,68)
             end
             field(p,154,282,238,"Write a message...","message");button(p,400,284,74,"Send","send")
+
         else
             p.form="servers";s.listPage=math.min(s.listPage,math.max(0,math.ceil(#rooms/3)-1))
             text(p,16,12,admin and "My servers" or "Join a server",236,22)
@@ -128,11 +290,17 @@ return function(saved)
                 local room=rooms[i];local y=76+((i-1)%3)*64
                 box(p,16,y,448,58,"panel");text(p,28,y+6,room.name,314,20)
                 text(p,28,y+30,short(room.description~="" and room.description or "Join the conversation",45),314,20,"muted")
-                button(p,354,y+16,98,"Join ("..count(room.members)..")","join",{room=i})
+                button(p,354,y+16,98,(room.passwordHash and "Locked (" or "Join (")..count(room.members)..")","join",{room=i})
             end
             text(p,16,280,#rooms.." servers / "..(s.listPage+1).." of "..math.max(1,math.ceil(#rooms/3)),230,20,"muted")
             if s.listPage>0 then button(p,260,278,96,"Previous","previous_servers") end
             if #rooms>(s.listPage+1)*3 then button(p,368,278,96,"Next","next_servers") end
+        end
+        if r then
+            local c=channel(r,s.channel);local cursor=s.channelSeen[c.id] or 0
+            for i,id in ipairs(c.ids) do
+                if id>cursor and c.senders[i]~=user:getSteamID() and #p.events<4 then p.events[#p.events+1]={scope="room"..s.room.."_channel"..c.id,serial=id,title=r.name.." / #"..c.name,body=c.messages[i]} end
+            end
         end
         return p
     end

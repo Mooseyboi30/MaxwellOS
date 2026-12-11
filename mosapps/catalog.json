@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "release": "3.2",
+  "release": "3.3",
   "packages": {
     "classic_runtime": {
       "files": [
@@ -284,35 +284,6 @@
       ]
     },
     {
-      "id": "classic_notifications",
-      "name": "Notifications",
-      "entry": "classic_notifications.txt",
-      "dependencies": [
-        "classic_runtime"
-      ],
-      "files": [
-        {
-          "path": "classic_notifications.txt",
-          "bytes": 1303,
-          "crc": "3824931581",
-          "previous": [
-            {
-              "bytes": 1301,
-              "crc": "370168776"
-            },
-            {
-              "bytes": 926,
-              "crc": "1149034330"
-            },
-            {
-              "bytes": 678,
-              "crc": "1790524315"
-            }
-          ]
-        }
-      ]
-    },
-    {
       "id": "classic_profile",
       "name": "Profile Transfer",
       "entry": "classic_profile.txt",
@@ -406,9 +377,17 @@
       "files": [
         {
           "path": "rework_chatrooms.txt",
-          "bytes": 1172,
-          "crc": "521154796",
+          "bytes": 1288,
+          "crc": "2766352512",
           "previous": [
+            {
+              "bytes": 1307,
+              "crc": "1611280122"
+            },
+            {
+              "bytes": 1172,
+              "crc": "521154796"
+            },
             {
               "bytes": 1170,
               "crc": "648058624"
@@ -441,9 +420,17 @@
         },
         {
           "path": "chatrooms/service.txt",
-          "bytes": 11448,
-          "crc": "200853385",
+          "bytes": 26326,
+          "crc": "1137146947",
           "previous": [
+            {
+              "bytes": 26237,
+              "crc": "678643459"
+            },
+            {
+              "bytes": 11448,
+              "crc": "200853385"
+            },
             {
               "bytes": 11445,
               "crc": "2229619413"

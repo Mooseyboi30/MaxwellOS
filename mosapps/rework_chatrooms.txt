@@ -6,6 +6,8 @@ Create your own chatroom servers, chat with other players, and find servers host
 
 Use Create server at the top right to start hosting. Names, descriptions, and recent messages save automatically. Edit server lets the owner rename a server or clear its history.
 
+Create channels with separate histories. Manage server offers kicks, bans, mutes and optional password protection.
+
 Open the Servers app to Start or Stop hosting. Your hosting choice is saved. No separate server chip is needed. Hosting continues when this window closes while the computer is powered on and signed in.
 ]]
 --@author Maxwell the cat
@@ -13,7 +15,7 @@ Open the Servers app to Start or Stop hosting. Your hosting choice is saved. No 
 return {
     id="rework_chatrooms",
     name="Chatrooms",
-    version="1.2",
+    version="2.0",
     service="chatrooms",
     site="Chatrooms",
     route="chatrooms",
