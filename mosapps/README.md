@@ -16,3 +16,8 @@ The Sprite Demo folder also contains optional standalone-chip examples:
 - `companion_chip.txt`: older separately placed companion protocol example. It is not needed by the installable app.
 
 Do not upload `app.txt` as a separate Starfall chip. MaxwellOS loads app entries from the local folder. R inside Sprite Demo or Spinning Boxes reloads their files. See [the app API](../MOSAPPS.md) for descriptor and dependency rules.
+
+
+## Current experimental store apps
+
+Use App Downloader for complete packages and dependencies. Paint, Calculator, Settings and Servers install automatically when the computer powers on; cached copies work offline. Servers provides shared Start/Stop controls for installed Chatrooms and Tic Tac Toe. Both multiplayer apps now host through the computer, without a separate hub chip. Keep package subfolders intact, including `system`, `chatrooms` and `tic_tac_toe`.

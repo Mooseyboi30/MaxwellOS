@@ -1,0 +1,77 @@
+--@author Maxwell the cat
+return function()
+local matches,sessions={},{}
+local nextMatch=0
+local function bounded(value,n) return type(value)=="string" and value:gsub("%c"," "):sub(1,n) or "" end
+local function count(t) local n=0;for _ in pairs(t) do n=n+1 end;return n end
+local function leaveMatch(session)
+ local game=matches[session.game]
+ if game then game.players[session.key]=nil;game.board={};game.turn="X";game.result=nil;if not next(game.players) then matches[session.game]=nil end end
+ session.game=nil
+end
+local function text(p,x,y,value) p.commands[#p.commands+1]={"text",x,y,480-x,22,237,244,251,bounded(value,100)} end
+local function button(p,x,y,w,label,action,values) p.buttons[#p.buttons+1]={x,y,w,30,label,action,values or {}} end
+local function newPage(title) return {title=title,commands={},buttons={},inputs={}} end
+local wins={{1,2,3},{4,5,6},{7,8,9},{1,4,7},{2,5,8},{3,6,9},{1,5,9},{3,5,7}}
+local function reset(game) game.board={};game.turn="X";game.result=nil end
+local function gamePage(session,action,values)
+    local p=newPage("Tic Tac Toe")
+    if action=="leave" or action=="game_leave" then leaveMatch(session) end
+    if action=="game_create" and count(matches)<8 then
+        leaveMatch(session);nextMatch=nextMatch+1
+        local game={players={[session.key]="X"}};reset(game);matches[nextMatch]=game;session.game=nextMatch
+    elseif action=="game_join" then
+        local game=matches[values.lobby]
+        if game and count(game.players)<2 and not game.players[session.key] then
+            leaveMatch(session);session.game=values.lobby
+            local usedX=false;for _,symbol in pairs(game.players) do if symbol=="X" then usedX=true end end
+            game.players[session.key]=usedX and "O" or "X";reset(game)
+        end
+    end
+    local game=matches[session.game]
+    if game then
+        local symbol=game.players[session.key]
+        if action=="restart" and game.result then reset(game)
+        elseif action=="move" and count(game.players)==2 and not game.result and game.turn==symbol then
+            local cell=values.cell
+            if type(cell)=="number" and cell>=1 and cell<=9 and cell==math.floor(cell) and not game.board[cell] then
+                game.board[cell]=symbol
+                for _,line in ipairs(wins) do if game.board[line[1]]==symbol and game.board[line[2]]==symbol and game.board[line[3]]==symbol then game.result=symbol.." wins" end end
+                if not game.result and count(game.board)==9 then game.result="Draw" end
+                game.turn=symbol=="X" and "O" or "X"
+            end
+        end
+        text(p,8,2,"Lobby "..session.game.." / You are "..symbol)
+        text(p,8,29,game.result or (count(game.players)<2 and "Waiting for another player" or "Turn: "..game.turn))
+        button(p,340,0,132,"Leave lobby","game_leave")
+        for i=1,9 do local x=78+((i-1)%3)*100;local y=62+math.floor((i-1)/3)*68;p.buttons[#p.buttons+1]={x,y,92,60,game.board[i] or "-","move",{cell=i}} end
+        if game.result then button(p,148,274,184,"Play again","restart") end
+    else
+        text(p,8,0,"Each lobby has its own board and turn validation.")
+        button(p,8,30,210,"Create game lobby","game_create")
+        local ids={};for id in pairs(matches) do ids[#ids+1]=id end;table.sort(ids)
+        for i,id in ipairs(ids) do button(p,8,74+(i-1)*28,464,"Lobby "..id.." ("..count(matches[id].players).."/2)","game_join",{lobby=id}) end
+    end
+    return p
+end
+
+local service={dirty=false,snapshot=function() return "{}" end}
+function service.remote(sender,user,protocol,action,route,values)
+ if protocol=="maxwellnet_discover_v3" then if action and action~="tic_tac_toe" then return end;return {api=3,name="Tic Tac Toe"} end
+ if protocol~="maxwellnet_request_v3" or route~="tic_tac_toe" or not sender or not sender:isValid() or sender:getClass()~="starfall_processor" or not user or not user:isValid() or not user:isPlayer() then return end
+ local key=user:steamID()..":"..sender:entIndex();local session=sessions[key]
+ if not session then if count(sessions)>=64 then return {title="Games full",message="Try another computer."} end;session={key=key,user=user,sender=sender};sessions[key]=session end
+ session.lastSeen=timer.curtime()
+ if timer.curtime()<(session.nextAction or 0) and action~="poll" and action~="leave" then action="poll" end
+ if action~="poll" then session.nextAction=timer.curtime()+0.08 end
+ local page=gamePage(session,action,type(values)=="table" and values or {})
+ page.form=session.game and "game_"..session.game or "games"
+ return page
+end
+local nextCleanup=0
+function service.tick()
+ if timer.curtime()<nextCleanup then return end;nextCleanup=timer.curtime()+5
+ for key,session in pairs(sessions) do if not session.user:isValid() or not session.sender:isValid() or timer.curtime()-session.lastSeen>45 then leaveMatch(session);sessions[key]=nil end end
+end
+return service
+end

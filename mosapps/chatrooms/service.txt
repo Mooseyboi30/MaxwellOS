@@ -29,7 +29,7 @@ return function(saved)
         local out={};for _,r in ipairs(rooms) do out[#out+1]={name=r.name,description=r.description,messages=r.messages} end;return json.encode(out)
     end
     function service.remote(sender,user,protocol,action,route,values)
-        if protocol=="maxwellnet_discover_v3" then return {api=3,name="Chatrooms"} end
+        if protocol=="maxwellnet_discover_v3" then if action and action~="chatrooms" then return end;return {api=3,name="Chatrooms"} end
         if protocol~="maxwellnet_request_v3" or route~="chatrooms" then return end
         if not sender or not sender:isValid() or sender:getClass()~="starfall_processor" or not user or not user:isValid() or not user:isPlayer() then return end
         local key=user:steamID()..":"..sender:entIndex();local s=sessions[key]

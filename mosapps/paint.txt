@@ -1,0 +1,8 @@
+--[[MOS_ABOUT
+Draw with adjustable canvases up to 1000 x 1000, RGB colors, saved palettes, undo and saved artwork.
+
+Automatically installed when MaxwellOS starts. Cached copies work offline.
+]]
+--@author Maxwell the cat
+local api=...
+return api.systemApp("paint")

@@ -1,0 +1,537 @@
+--@author Maxwell the cat
+-- Downloadable Paint and Calculator implementation.
+return function(C)
+    local B={apps={}}
+    local P={read=C.read,write=C.write}
+    local roles={"background","panel","accent","text","muted"}
+    local function color(hex)
+        local value=tonumber(hex,16) or 0
+        return Color(math.floor(value/65536)%256,math.floor(value/256)%256,value%256)
+    end
+    local function rgb(value) return Color(math.floor(value/65536)%256,math.floor(value/256)%256,value%256) end
+    local function label(x,y,value,shade) C.label(x,y,value,shade or C.palette.text,C.small) end
+    local function button(win,x,y,w,text,action,h) C.button(win,x,y,w,h or 28,text,action) end
+    local function field(win,key,x,y,w,placeholder,secret,limit,prefix)
+        C.fieldWidget(win,key,x,y,w,28,placeholder,limit or 128,secret,prefix)
+    end
+    local function message(win,value) win.message=tostring(value or ""):sub(1,100) end
+    -- Bounded arithmetic parser: no Lua execution, globals or function injection.
+    function B.evaluate(expression)
+        if type(expression)~="string" or #expression>160 then return nil,"Expression is too long." end
+        local tokens,index={},1
+        while index<=#expression do
+            local ch=expression:sub(index,index)
+            if ch:match("%s") then index=index+1
+            elseif ch:match("[%d.]") then
+                local rest=expression:sub(index)
+                local token=rest:match("^%d*%.?%d+[eE][+-]?%d+") or rest:match("^%d+%.?%d*[eE][+-]?%d+") or rest:match("^%d+%.%d*") or rest:match("^%d*%.?%d+") or rest:match("^%d+%.?%d*")
+                if not token then return nil,"Invalid number." end
+                tokens[#tokens+1]={"number",tonumber(token)};index=index+#token
+            elseif ch:match("[%a_]") then local token=expression:sub(index):match("^[%a_]+");tokens[#tokens+1]={"name",token:lower()};index=index+#token
+            elseif ch:match("[+*/%%%^()%-]") then tokens[#tokens+1]={ch};index=index+1
+            else return nil,"Unsupported character." end
+            if #tokens>128 then return nil,"Expression is too complex." end
+        end
+        local pos,depth=1,0
+        local parseExpression,unary
+        local function finite(n) if type(n)~="number" or n~=n or n==math.huge or n==-math.huge then error("Result is outside the calculator range.") end;return n end
+        local function accept(kind) if tokens[pos] and tokens[pos][1]==kind then pos=pos+1;return true end;return false end
+        local functions={sqrt=math.sqrt,abs=math.abs,sin=math.sin,cos=math.cos,tan=math.tan,ln=math.log,log=function(v) return math.log(v)/math.log(10) end,floor=math.floor,ceil=math.ceil}
+        local function primary()
+            depth=depth+1;if depth>24 then error("Too many nested brackets.") end
+            local value,token=nil,tokens[pos]
+            if not token then error("A number is missing.") end
+            if accept("number") then value=token[2]
+            elseif accept("name") then
+                if token[2]=="pi" then value=math.pi
+                elseif token[2]=="e" then value=math.exp(1)
+                elseif functions[token[2]] then
+                    if not accept("(") then error("Function needs brackets.") end
+                    value=functions[token[2]](parseExpression());if not accept(")") then error("Closing bracket is missing.") end
+                else error("Unknown calculator function.") end
+            elseif accept("(") then value=parseExpression();if not accept(")") then error("Closing bracket is missing.") end
+            else error("Expected a number or bracket.") end
+            depth=depth-1;return finite(value)
+        end
+        local function power() local value=primary();if accept("^") then value=finite(value^unary()) end;return value end
+        unary=function() if accept("+") then return unary() elseif accept("-") then return -unary() end;return power() end
+        local function term()
+            local value=unary()
+            while tokens[pos] and (tokens[pos][1]=="*" or tokens[pos][1]=="/" or tokens[pos][1]=="%") do
+                local op=tokens[pos][1];pos=pos+1;local right=unary()
+                if (op=="/" or op=="%") and right==0 then error("Cannot divide by zero.") end
+                value=finite(op=="*" and value*right or (op=="/" and value/right or value%right))
+            end
+            return value
+        end
+        parseExpression=function()
+            local value=term()
+            while tokens[pos] and (tokens[pos][1]=="+" or tokens[pos][1]=="-") do local op=tokens[pos][1];pos=pos+1;local right=term();value=finite(op=="+" and value+right or value-right) end
+            return value
+        end
+        local ok,result=pcall(function() local value=parseExpression();if tokens[pos] then error("Unexpected input after expression.") end;return finite(value) end)
+        if not ok then return nil,tostring(result):gsub("^.-:%d+: ","") end
+        return result
+    end
+    local function calculate(win)
+        local q=win.api.state
+        local expression=win.fields.expression or ""
+        local value,problem=B.evaluate(expression)
+        if value==nil then q.result=problem;return false end
+        q.answer=value;q.result=string.format("%.12g",value)
+        q.history[#q.history+1]=expression.." = "..q.result;if #q.history>20 then table.remove(q.history,1) end
+        win.fields.expression=q.result;q.fresh=true;return true
+    end
+    local function calcPress(win,text)
+        local q=win.api.state;local expression=win.fields.expression or ""
+        if text=="=" then calculate(win)
+        elseif text=="C" then win.fields.expression="";q.result="";q.fresh=false
+        elseif text=="Back" then win.fields.expression=expression:sub(1,-2)
+        elseif text=="MC" then q.memory=0;q.result="Memory cleared"
+        elseif text=="MR" then win.fields.expression=string.format("%.12g",q.memory)
+        elseif text=="M+" or text=="M-" then
+            local value,problem=B.evaluate(expression)
+            if value then
+                local nextMemory=q.memory+(text=="M+" and value or -value)
+                if nextMemory==math.huge or nextMemory==-math.huge then q.result="Memory is outside the calculator range."
+                else q.memory=nextMemory;q.result="Memory: "..string.format("%.12g",q.memory) end
+            else q.result=problem end
+        elseif text=="+/-" then win.fields.expression="-("..expression..")"
+        else
+            if q.fresh and (text:match("^%d") or text=="." or text=="pi" or text=="sqrt") then expression="" end
+            q.fresh=false
+            local value=text=="sqrt" and "sqrt(" or (text=="Ans" and tostring(q.answer or 0) or text)
+            win.fields.expression=(expression..value):sub(1,160)
+        end
+    end
+    B.apps.calculator={id="calculator",name="Calculator",icon="calculator",
+        open=function(api) local q=api.state;q.result="";q.memory=0;q.history={};C.window(api).fields.expression="" end,
+        draw=function(api)
+            local win=C.window(api);local q=api.state
+            label(12,12,"Calculator",C.palette.accent)
+            field(win,"expression",12,42,456,"Click here to type an expression",false,160)
+            label(16,82,q.result or "",C.palette.accent)
+            local keys={{"MC","MR","M+","M-","sqrt","^"},{"7","8","9","/","(",")"},{"4","5","6","*","%","C"},{"1","2","3","-","pi","Back"},{"0",".","+/-","+","=","Ans"}}
+            for row,list in ipairs(keys) do for col,text in ipairs(list) do local key=text;button(win,12+(col-1)*76,116+(row-1)*44,68,text,function() calcPress(win,key) end,36) end end
+            label(12,350,q.history[#q.history] or "Brackets, powers and scientific functions supported.",C.palette.muted)
+            label(12,367,"Functions use radians. Ctrl opens Start.",C.palette.muted)
+        end,
+        textSubmit=function(api,key) if key=="expression" then local win=C.window(api);calculate(win);C.field(win,"expression",win.fields.expression,160,false) end end
+    }
+
+    local paintColors={0x111827,0xffffff,0xef4444,0xf97316,0xfacc15,0x22c55e,0x14b8a6,0x06b6d4,0x3b82f6,0x6366f1,0xa855f7,0xec4899,0x92400e,0x94a3b8,0x334155,0x000000}
+    local function selectPaintColor(win,value)
+        win.api.state.color=value;win.fields.hex=string.format("%06X",value)
+        win.fields.red=tostring(math.floor(value/65536)%256);win.fields.green=tostring(math.floor(value/256)%256);win.fields.blue=tostring(value%256)
+    end
+    local function readRGB(win)
+        local values={}
+        for _,key in ipairs({"red","green","blue"}) do
+            local value=tonumber(win.fields[key])
+            if not value or value~=math.floor(value) or value<0 or value>255 then return nil,"Red, Green and Blue must be whole numbers from 0 to 255." end
+            values[#values+1]=value
+        end
+        return values[1]*65536+values[2]*256+values[3]
+    end
+    local function savePaintColors(win,colors)
+        local ok,problem=pcall(P.write,"mos2_paint_colors.json",{version=1,colors=colors})
+        if not ok then message(win,"Could not save colors: "..tostring(problem));return false end
+        win.api.state.customColors=colors;return true
+    end
+    local function addPaintColor(win)
+        local value,problem=readRGB(win);if not value then message(win,problem);return end
+        local q=win.api.state
+        for index,saved in ipairs(q.customColors) do
+            if saved==value then selectPaintColor(win,value);q.selectedCustom=index;message(win,"That color is already in your palette.");return end
+        end
+        if #q.customColors>=24 then message(win,"Palette full. Remove a saved color first (24 maximum).");return end
+        local colors={};for _,saved in ipairs(q.customColors) do colors[#colors+1]=saved end;colors[#colors+1]=value
+        if savePaintColors(win,colors) then selectPaintColor(win,value);q.selectedCustom=#colors;message(win,"Color saved. Click Use color to paint with it.") end
+    end
+    local function drawPaintColors(win)
+        local q=win.api.state
+        label(12,12,"Custom Paint colors",C.palette.accent)
+        button(win,348,8,120,"Back to Paint",function() C.finishTyping();q.colorPanel=false end)
+        label(16,50,"Enter Red, Green and Blue values from 0 to 255.",C.palette.muted)
+        for i,entry in ipairs({{"red","Red"},{"green","Green"},{"blue","Blue"}}) do
+            local x=16+(i-1)*104;label(x,82,entry[2]);field(win,entry[1],x,104,88,"0-255",false,3)
+        end
+        local value=readRGB(win)
+        C.rect(336,82,128,66,value and rgb(value) or C.palette.panel)
+        label(336,156,value and "#"..string.format("%06X",value) or "Invalid RGB",C.palette.muted)
+        button(win,16,150,136,"Use color",function()
+            local selected,problem=readRGB(win);if not selected then message(win,problem);return end
+            selectPaintColor(win,selected);C.finishTyping();q.colorPanel=false;message(win,"RGB color selected.")
+        end)
+        button(win,160,150,168,"Add to palette",function() addPaintColor(win) end)
+        label(16,196,"Saved colors ("..#q.customColors.." / 24) - click to select",C.palette.accent)
+        for index,saved in ipairs(q.customColors) do
+            local value=saved;local selected=index;local x=16+((index-1)%12)*37;local y=226+math.floor((index-1)/12)*38
+            if q.selectedCustom==index then C.rect(x-2,y-2,34,34,C.palette.accent) end
+            C.rect(x,y,30,30,rgb(value));win.buttons[#win.buttons+1]={x,y,30,30,function() C.finishTyping();selectPaintColor(win,value);q.selectedCustom=selected;message(win,"Saved color selected. Click Use color.") end}
+        end
+        if #q.customColors==0 then label(16,236,"Your saved colors will appear here.",C.palette.muted) end
+        button(win,16,314,188,"Remove selected",function()
+            if not q.selectedCustom or not q.customColors[q.selectedCustom] then message(win,"Select a saved color first.");return end
+            local colors={};for index,value in ipairs(q.customColors) do if index~=q.selectedCustom then colors[#colors+1]=value end end
+            if savePaintColors(win,colors) then q.selectedCustom=nil;message(win,"Saved color removed.") end
+        end)
+        label(16,356,win.message or "Saved colors are available whenever you reopen Paint.",C.palette.muted)
+    end
+    local function validSize(v) return type(v)=="number" and v==math.floor(v) and v>=8 and v<=1000 end
+    local function getPixel(q,x,y) if x<0 or y<0 or x>=q.w or y>=q.h then return 0xffffff end;return q.pixels[y*q.w+x+1] or 0xffffff end
+    local function pushHistory(q,entry)
+        q.undo[#q.undo+1]=entry;q.redo={}
+        while #q.undo>10 do table.remove(q.undo,1) end
+        local function weight(item) return item.changes and #item.changes or (item.spans and #item.spans*4 or 65536) end
+        local count=0;for _,item in ipairs(q.undo) do count=count+weight(item) end
+        while count>131072 and #q.undo>1 do local item=table.remove(q.undo,1);count=count-weight(item) end
+        q.dirty=true
+    end
+    local function beginStroke(q) q.stroke=q.stroke or {changes={},seen={}} end
+    local function assignPixel(q,index,value)
+        local old=q.pixels[index] or 0xffffff
+        local x,y=(index-1)%q.w,math.floor((index-1)/q.w)
+        if old==0xffffff and value~=0xffffff then q.nonwhite=q.nonwhite+1
+        elseif old~=0xffffff and value==0xffffff then q.nonwhite=q.nonwhite-1 end
+        if value~=0xffffff then
+            q.pixels[index]=value;q.rowPixels[y]=q.rowPixels[y] or {};q.rowPixels[y][x]=value
+        else q.pixels[index]=nil;if q.rowPixels[y] then q.rowPixels[y][x]=nil end end
+        q.rows[y]=nil
+    end
+    local function pixel(q,x,y,value)
+        if x<0 or y<0 or x>=q.w or y>=q.h then return end
+        local index=y*q.w+x+1;local old=q.pixels[index] or 0xffffff
+        if old==value then return end
+        beginStroke(q)
+        if not q.stroke.noHistory then
+            local changed=q.stroke.seen[index]
+            if changed then changed[3]=value
+            else changed={index,old,value};q.stroke.changes[#q.stroke.changes+1]=changed;q.stroke.seen[index]=changed end
+            if #q.stroke.changes>131072 then q.stroke.noHistory=true;q.stroke.changes={};q.stroke.seen={} end
+        end
+        assignPixel(q,index,value)
+    end
+    local function finishStroke(q)
+        if q.stroke and #q.stroke.changes>0 then pushHistory(q,{changes=q.stroke.changes}) end
+        if q.stroke and q.stroke.spans and #q.stroke.spans>0 then pushHistory(q,{spans=q.stroke.spans}) end
+        if q.stroke and q.stroke.noHistory then q.undo={};q.redo={};q.dirty=true end
+        q.stroke=nil;q.last=nil;q.shape=nil;q.fill=nil
+    end
+    local function line(q,x0,y0,x1,y1,value,brush)
+        local dx,dy=math.abs(x1-x0),-math.abs(y1-y0);local sx,sy=x0<x1 and 1 or -1,y0<y1 and 1 or -1;local err=dx+dy
+        while true do
+            local size=brush and q.brush or 1;local start=-math.floor(size/2)
+            for yy=start,start+size-1 do for xx=start,start+size-1 do pixel(q,x0+xx,y0+yy,value) end end
+            if x0==x1 and y0==y1 then break end
+            local twice=err*2;if twice>=dy then err=err+dy;x0=x0+sx end;if twice<=dx then err=err+dx;y0=y0+sy end
+        end
+    end
+    local function dimensions(q)
+        local scale=math.min(456/q.w,210/q.h)
+        return 12+(456-q.w*scale)/2,116+(210-q.h*scale)/2,scale
+    end
+    local function canvasPoint(q,x,y)
+        local left,top,scale=dimensions(q)
+        if x<left or y<top or x>=left+q.w*scale or y>=top+q.h*scale then return end
+        return math.floor((x-left)/scale),math.floor((y-top)/scale)
+    end
+    local function makeRuns(pixels)
+        local positions={};for x in pairs(pixels or {}) do positions[#positions+1]=x end;table.sort(positions)
+        local runs={}
+        for _,x in ipairs(positions) do
+            local value=pixels[x];local last=runs[#runs]
+            if last and last[1]+last[2]==x and last[3]==value then last[2]=last[2]+1 else runs[#runs+1]={x,1,value} end
+        end
+        return runs
+    end
+    local function rowRuns(q,y)
+        if q.rows[y] then return q.rows[y] end
+        local runs=makeRuns(q.rowPixels[y])
+        q.rows[y]=runs;return runs
+    end
+    local function slotPath(win)
+        local name=win.fields.slot or "Artwork"
+        if #name<1 or #name>24 or not name:match("^[%w_-]+$") then return nil,"Save name: 1-24 letters, digits, _ or -." end
+        return "mos2_paint_"..name..".json"
+    end
+    local function savePaint(win,closeAfter)
+        local q=win.api.state
+        if q.operation then return false end
+        finishStroke(q)
+        local path,problem=slotPath(win);if not path then message(win,problem);return false end
+        q.operation={kind="save",row=0,rows={},path=path,closeAfter=closeAfter};message(win,"Saving canvas...");return false
+    end
+    local function loadPaint(win)
+        local q=win.api.state;if q.operation then return end
+        finishStroke(q)
+        if q.dirty and not q.confirmLoad then q.confirmLoad=true;message(win,"Click Load again to discard unsaved changes.");return end
+        q.confirmLoad=false
+        local path,problem=slotPath(win);if not path then message(win,problem);return end
+        local data,reason=P.read(path,16777216)
+        if not data or not validSize(data.width) or not validSize(data.height) then message(win,reason or "No valid saved canvas with that name.");return end
+        if data.version==2 then
+            if type(data.rows)~="table" or #data.rows~=data.height then message(win,"Saved canvas has invalid rows.");return end
+        elseif type(data.runs)~="table" or #data.runs>data.width*data.height then message(win,"Saved canvas has invalid pixel runs.");return end
+        q.operation={kind="load",data=data,index=1,packedRow=0,packedOffset=1,packedEnd=-1,pixels={},rowPixels={},rows={},nonwhite=0};message(win,"Loading canvas...")
+    end
+    local function resize(win)
+        local q=win.api.state;if q.operation then return end
+        local w,h=tonumber(win.fields.width),tonumber(win.fields.height)
+        if not validSize(w) or not validSize(h) then message(win,"Width and height must be whole numbers from 8 to 1000.");return end
+        if q.w==w and q.h==h then return end
+        finishStroke(q)
+        local old={w=q.w,h=q.h,pixels=q.pixels,rowPixels=q.rowPixels,rows=q.rows,nonwhite=q.nonwhite}
+        q.operation={kind="resize",before=old,w=w,h=h,pixels={},rowPixels={},rows={},nonwhite=0,cursor=nil,phase="pixels",row=0}
+        message(win,"Resizing canvas; overlapping artwork is preserved...")
+    end
+    local function history(win,redo)
+        local q=win.api.state;if q.operation then return end;finishStroke(q)
+        local from,to=redo and q.redo or q.undo,redo and q.undo or q.redo
+        local item=table.remove(from);if not item then return end
+        if item.spans or (item.changes and #item.changes>512) then
+            q.operation={kind="history",item=item,to=to,redo=redo,index=1,offset=0};message(win,redo and "Applying redo..." or "Applying undo...");return
+        end
+        if item.changes then for _,change in ipairs(item.changes) do assignPixel(q,change[1],change[redo and 3 or 2]) end
+        else local state=redo and item.after or item.before;q.w=state.w;q.h=state.h;q.pixels=state.pixels;q.rowPixels=state.rowPixels;q.rows=state.rows;q.nonwhite=state.nonwhite;win.fields.width=tostring(q.w);win.fields.height=tostring(q.h) end
+        to[#to+1]=item;q.dirty=true
+    end
+    local function paintClick(win,x,y,right)
+        local q=win.api.state;if q.colorPanel or q.operation or q.fill then return end
+        local px,py=canvasPoint(q,x,y);if not px then return end
+        if q.tool=="pick" then q.color=getPixel(q,px,py);win.fields.hex=string.format("%06X",q.color);return end
+        local hex=win.fields.hex or "111827";if not hex:match("^%x%x%x%x%x%x$") then message(win,"Brush color must contain six hex digits.");return end
+        q.color=tonumber(hex,16);q.brush=math.max(1,math.min(16,math.floor(tonumber(win.fields.brush) or 1)))
+        q.strokeColor=(right or q.tool=="eraser") and 0xffffff or q.color
+        beginStroke(q);q.last={px,py}
+        if q.tool=="line" or q.tool=="rect" then q.shape={px,py,px,py}
+        elseif q.tool=="fill" then
+            local target=getPixel(q,px,py)
+            if target==q.strokeColor then finishStroke(q);return end
+            q.stroke.spans={}
+            local index=py*q.w+px+1;q.fill={stack={index},seeds={[index]=true},target=target,value=q.strokeColor}
+        else line(q,px,py,px,py,q.strokeColor,true) end
+    end
+    local function paintDrag(win,x,y)
+        local q=win.api.state;if q.colorPanel or not q.last or q.operation or q.fill then return end
+        local px,py=canvasPoint(q,x,y);if not px then return end
+        if q.shape then q.shape[3]=px;q.shape[4]=py
+        else line(q,q.last[1],q.last[2],px,py,q.strokeColor,true);q.last={px,py} end
+    end
+    local function paintUp(win)
+        local q=win.api.state;if q.fill then return end
+        if q.shape then
+            local a=q.shape
+            line(q,a[1],a[2],a[3],q.tool=="rect" and a[2] or a[4],q.strokeColor,false)
+            if q.tool=="rect" then line(q,a[3],a[2],a[3],a[4],q.strokeColor,false);line(q,a[3],a[4],a[1],a[4],q.strokeColor,false);line(q,a[1],a[4],a[1],a[2],q.strokeColor,false) end
+        end
+        finishStroke(q)
+    end
+    local function paintUpdate(win)
+        local q=win.api.state
+        if q.fill then
+            local fill=q.fill
+            local budget,work=512,0
+            while budget>0 and work<1024 do
+                work=work+1
+                if not fill.span then
+                    local index=table.remove(fill.stack);if not index then finishStroke(q);break end
+                    local x,y=(index-1)%q.w,math.floor((index-1)/q.w)
+                    if getPixel(q,x,y)==fill.target then
+                        local left,right=x,x
+                        while left>0 and getPixel(q,left-1,y)==fill.target do left=left-1 end
+                        while right<q.w-1 and getPixel(q,right+1,y)==fill.target do right=right+1 end
+                        fill.span={left=left,right=right,at=left,y=y}
+                    end
+                end
+                local span=fill.span
+                if span then
+                    local last=math.min(span.right,span.at+budget-1)
+                    for x=span.at,last do
+                        local index=span.y*q.w+x+1
+                        assignPixel(q,index,fill.value)
+                        local previous=q.stroke.spans[#q.stroke.spans]
+                        if previous and previous[1]+previous[2]==index and math.floor((previous[1]-1)/q.w)==span.y then previous[2]=previous[2]+1
+                        else q.stroke.spans[#q.stroke.spans+1]={index,1,fill.target,fill.value} end
+                    end
+                    budget=budget-(last-span.at+1);span.at=last+1
+                    if span.at>span.right then
+                        for _,y in ipairs({span.y-1,span.y+1}) do if y>=0 and y<q.h then
+                            local inside=false
+                            for x=span.left,span.right do
+                                if getPixel(q,x,y)==fill.target then
+                                    if not inside then
+                                        local index=y*q.w+x+1
+                                        if not fill.seeds[index] then fill.seeds[index]=true;fill.stack[#fill.stack+1]=index end
+                                    end
+                                    inside=true
+                                else inside=false end
+                            end
+                        end end
+                        fill.span=nil
+                    end
+                end
+            end
+        end
+        local operation=q.operation;if not operation then return end
+        if operation.kind=="save" then
+            for _=1,math.min(8,math.max(1,math.floor(2048/q.w))) do
+                if operation.row>=q.h then break end
+                local packed={}
+                for _,run in ipairs(rowRuns(q,operation.row)) do packed[#packed+1]=string.format("%03x%03x%06x",run[1],run[2],run[3]) end
+                operation.rows[#operation.rows+1]=table.concat(packed)
+                operation.row=operation.row+1
+            end
+            if operation.row>=q.h then
+                local ok,problem=pcall(P.write,operation.path,{version=2,width=q.w,height=q.h,rows=operation.rows})
+                q.operation=nil
+                if ok then q.dirty=false;message(win,"Canvas saved.");if operation.closeAfter then C.close(win,true) end
+                else message(win,problem) end
+            end
+        elseif operation.kind=="history" then
+            for _=1,512 do
+                if operation.item.spans then
+                    local span=operation.item.spans[operation.index]
+                    if not span then operation.to[#operation.to+1]=operation.item;q.operation=nil;q.dirty=true;message(win,operation.redo and "Redo applied." or "Undo applied.");return end
+                    assignPixel(q,span[1]+operation.offset,span[operation.redo and 4 or 3]);operation.offset=operation.offset+1
+                    if operation.offset>=span[2] then operation.index=operation.index+1;operation.offset=0 end
+                else
+                local change=operation.item.changes[operation.index]
+                if not change then operation.to[#operation.to+1]=operation.item;q.operation=nil;q.dirty=true;message(win,operation.redo and "Redo applied." or "Undo applied.");return end
+                assignPixel(q,change[1],change[operation.redo and 3 or 2]);operation.index=operation.index+1
+                end
+            end
+        elseif operation.kind=="resize" then
+            if operation.phase=="pixels" then
+                for _=1,512 do
+                    local index,value=next(operation.before.pixels,operation.cursor)
+                    if not index then operation.phase="rows";break end
+                    operation.cursor=index
+                    local x,y=(index-1)%operation.before.w,math.floor((index-1)/operation.before.w)
+                    if x<operation.w and y<operation.h then
+                        operation.pixels[y*operation.w+x+1]=value;operation.rowPixels[y]=operation.rowPixels[y] or {};operation.rowPixels[y][x]=value;operation.nonwhite=operation.nonwhite+1
+                    end
+                end
+            end
+            if operation.phase=="rows" then
+                for _=1,4 do
+                    if operation.row>=operation.h then break end
+                    operation.rows[operation.row]=makeRuns(operation.rowPixels[operation.row]);operation.row=operation.row+1
+                end
+                if operation.row>=operation.h then
+                    local after={w=operation.w,h=operation.h,pixels=operation.pixels,rowPixels=operation.rowPixels,rows=operation.rows,nonwhite=operation.nonwhite}
+                    q.w=after.w;q.h=after.h;q.pixels=after.pixels;q.rowPixels=after.rowPixels;q.rows=after.rows;q.nonwhite=after.nonwhite;q.operation=nil
+                    pushHistory(q,{before=operation.before,after=after});message(win,"Canvas resized; overlapping artwork preserved.")
+                end
+            end
+        else
+            local data=operation.data
+            for _=1,512 do
+                if not operation.current then
+                    local run
+                    if data.version==2 then
+                        while operation.packedRow<data.height do
+                            local packed=data.rows[operation.packedRow+1]
+                            if type(packed)~="string" or #packed>data.width*12 or #packed%12~=0 then q.operation=nil;message(win,"Saved canvas has invalid packed rows.");return end
+                            if operation.packedOffset>#packed then operation.packedRow=operation.packedRow+1;operation.packedOffset=1;operation.packedEnd=-1
+                            else
+                                local part=packed:sub(operation.packedOffset,operation.packedOffset+11)
+                                if not part:match("^%x+$") then q.operation=nil;message(win,"Saved canvas has invalid packed colors.");return end
+                                local x,length,value=tonumber(part:sub(1,3),16),tonumber(part:sub(4,6),16),tonumber(part:sub(7,12),16)
+                                if x<=operation.packedEnd or length<1 or x+length>data.width then q.operation=nil;message(win,"Saved canvas has overlapping packed runs.");return end
+                                run={operation.packedRow*data.width+x+1,length,value};operation.packedEnd=x+length-1;operation.packedOffset=operation.packedOffset+12;break
+                            end
+                        end
+                    else run=data.runs[operation.index] end
+                    if not run then
+                        q.w=data.width;q.h=data.height;q.pixels=operation.pixels;q.rowPixels=operation.rowPixels;q.rows=operation.rows;q.nonwhite=operation.nonwhite;q.undo={};q.redo={};q.dirty=false;q.operation=nil
+                        win.fields.width=tostring(q.w);win.fields.height=tostring(q.h);message(win,"Canvas loaded.");return
+                    end
+                    if type(run)~="table" or type(run[1])~="number" or type(run[2])~="number" or type(run[3])~="number"
+                        or run[1]~=math.floor(run[1]) or run[2]~=math.floor(run[2]) or run[3]~=math.floor(run[3]) or run[1]<1 or run[2]<1
+                        or run[1]+run[2]-1>data.width*data.height or math.floor((run[1]-1)/data.width)~=math.floor((run[1]+run[2]-2)/data.width)
+                        or run[3]<0 or run[3]>0xffffff then q.operation=nil;message(win,"Saved canvas contains invalid pixel data.");return end
+                    operation.current={at=run[1],last=run[1]+run[2]-1,value=run[3]}
+                    if run[3]~=0xffffff then local y=math.floor((run[1]-1)/data.width);operation.rows[y]=operation.rows[y] or {};operation.rows[y][#operation.rows[y]+1]={(run[1]-1)%data.width,run[2],run[3]} end
+                end
+                local current=operation.current
+                if current.value~=0xffffff then
+                    if operation.pixels[current.at] then q.operation=nil;message(win,"Saved canvas contains overlapping pixel data.");return end
+                    local x,y=(current.at-1)%data.width,math.floor((current.at-1)/data.width)
+                    operation.pixels[current.at]=current.value;operation.rowPixels[y]=operation.rowPixels[y] or {};operation.rowPixels[y][x]=current.value;operation.nonwhite=operation.nonwhite+1
+                end
+                current.at=current.at+1
+                if current.at>current.last then operation.current=nil;operation.index=operation.index+1 end
+            end
+        end
+    end
+    B.apps.paint={id="paint",name="Paint",icon="paint",
+        open=function(api)
+            local q=api.state;q.w=64;q.h=64;q.pixels={};q.rowPixels={};q.rows={};q.nonwhite=0;q.undo={};q.redo={};q.color=0x111827;q.brush=1;q.tool="brush";q.dirty=false
+            local win=C.window(api);win.fields={width="64",height="64",brush="1",hex="111827",slot="Artwork"}
+            q.customColors={}
+            local saved=P.read("mos2_paint_colors.json",4096)
+            if saved and type(saved.colors)=="table" then
+                local seen={};for _,value in ipairs(saved.colors) do
+                    if #q.customColors>=24 then break end
+                    if type(value)=="number" and value==math.floor(value) and value>=0 and value<=0xffffff and not seen[value] then q.customColors[#q.customColors+1]=value;seen[value]=true end
+                end
+            end
+        end,
+        draw=function(api)
+            local win=C.window(api);local q=api.state
+            if q.colorPanel then drawPaintColors(win);return end
+            label(12,10,(q.dirty or q.stroke) and "Paint *" or "Paint",C.palette.accent)
+            field(win,"slot",74,4,182,"Artwork",false,24)
+            button(win,264,4,60,"Save",function() savePaint(win,false) end)
+            button(win,332,4,60,"Load",function() loadPaint(win) end)
+            button(win,400,4,68,"New",function()
+                if q.operation then return end
+                if q.dirty and not q.confirmClear then q.confirmClear=true;message(win,"Click New again to clear the canvas.");return end
+                q.confirmClear=false;finishStroke(q)
+                local after={w=q.w,h=q.h,pixels={},rowPixels={},rows={},nonwhite=0}
+                pushHistory(q,{before={w=q.w,h=q.h,pixels=q.pixels,rowPixels=q.rowPixels,rows=q.rows,nonwhite=q.nonwhite},after=after})
+                q.pixels=after.pixels;q.rowPixels=after.rowPixels;q.rows=after.rows;q.nonwhite=0
+            end)
+            for index,tool in ipairs({"brush","eraser","fill","line","rect","pick"}) do local name=tool;button(win,12+(index-1)*76,40,68,(q.tool==tool and ">" or "")..tool,function() paintUp(win);q.tool=name end) end
+            field(win,"width",12,80,70,"Width",false,4,"W:");field(win,"height",88,80,70,"Height",false,4,"H:")
+            button(win,164,80,60,"Resize",function() resize(win) end)
+            field(win,"brush",232,80,40,"Size",false,2,"B:");field(win,"hex",280,80,78,"RRGGBB",false,6,"#")
+            button(win,366,80,46,"Undo",function() history(win,false) end);button(win,420,80,48,"Redo",function() history(win,true) end)
+            local left,top,scale=dimensions(q)
+            C.rect(left-1,top-1,q.w*scale+2,q.h*scale+2,C.palette.muted);C.rect(left,top,q.w*scale,q.h*scale,Color(255,255,255))
+            local count=0;for y=0,q.h-1 do count=count+#rowRuns(q,y) end
+            q.fitPreview=count>4096
+            if not q.fitPreview then
+                for y=0,q.h-1 do for _,run in ipairs(rowRuns(q,y)) do C.rect(left+run[1]*scale,top+y*scale,run[2]*scale,scale,rgb(run[3])) end end
+            else
+                local stride=math.ceil(math.max(q.w,q.h)/64)
+                for y=0,q.h-1,stride do for x=0,q.w-1,stride do
+                    local value=getPixel(q,x,y)
+                    if value~=0xffffff then C.rect(left+x*scale,top+y*scale,math.min(stride,q.w-x)*scale,math.min(stride,q.h-y)*scale,rgb(value)) end
+                end end
+            end
+            if q.shape then
+                local a=q.shape;local x0,y0,x1,y1=left+(a[1]+0.5)*scale,top+(a[2]+0.5)*scale,left+(a[3]+0.5)*scale,top+(a[4]+0.5)*scale
+                if q.tool=="rect" then C.line(x0,y0,x1,y0,rgb(q.strokeColor));C.line(x1,y0,x1,y1,rgb(q.strokeColor));C.line(x1,y1,x0,y1,rgb(q.strokeColor));C.line(x0,y1,x0,y0,rgb(q.strokeColor))
+                else C.line(x0,y0,x1,y1,rgb(q.strokeColor)) end
+            end
+            for index,value in ipairs(paintColors) do local selected=value;local x=12+(index-1)*20;C.rect(x,334,16,20,rgb(value));win.buttons[#win.buttons+1]={x,334,16,20,function() selectPaintColor(win,selected) end} end
+            button(win,344,330,124,"RGB colors",function()
+                if q.operation or q.fill then message(win,"Wait for the canvas operation to finish.");return end
+                paintUp(win);C.finishTyping();selectPaintColor(win,tonumber(win.fields.hex,16) or q.color);q.colorPanel=true;win.message=""
+            end)
+            label(12,363,q.fitPreview and "Fit preview; saves retain every full-resolution pixel." or win.message or (q.w.." x "..q.h.." / "..q.tool.." / "..(q.dirty and "Unsaved" or "Saved").." / Right click erases"),C.palette.muted)
+        end,
+        click=function(api,x,y,right) paintClick(C.window(api),x,y,right) end,
+        drag=function(api,x,y) paintDrag(C.window(api),x,y) end,
+        pointerUp=function(api) paintUp(C.window(api)) end,
+        blur=function(api) local win=C.window(api);finishStroke(api.state) end,
+        update=function(api) paintUpdate(C.window(api)) end,
+        canClose=function(api) return not api.state.dirty and not api.state.stroke and not api.state.operation end,
+        cancelClose=function(api) if api.state.operation then api.state.operation.closeAfter=false end end,
+        save=function(api,closeAfter) return savePaint(C.window(api),closeAfter) end
+    }
+    B.paint={pixel=pixel,finish=finishStroke,resize=resize,undo=history,save=savePaint,load=loadPaint,dimensions=dimensions,click=paintClick,drag=paintDrag,up=paintUp,update=paintUpdate,addColor=addPaintColor,readRGB=readRGB}
+    return B
+end

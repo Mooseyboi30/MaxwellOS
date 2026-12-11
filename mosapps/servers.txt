@@ -1,0 +1,26 @@
+--[[MOS_ABOUT
+Manage hosting for all installed MaxwellOS services in one place.
+
+Use Start all, or Start/Stop beside Chatrooms and Tic Tac Toe. Hosting choices are saved and restored when you sign in. Your computer must remain on the server and powered on for others to connect.
+
+Automatically installed at startup. No separate hub chip is required.
+]]
+--@author Maxwell the cat
+return {id="servers",name="Servers",icon="web",
+    draw=function(api)
+        local theme=api.theme();api.label(12,12,"Server hosting",theme.accent)
+        api.button(224,4,118,32,"Start all",function() local ok,message=api.hostControl("all",true);api.state.message=message end)
+        api.button(350,4,118,32,"Stop all",function() local ok,message=api.hostControl("all",false);api.state.message=message end)
+        api.label(12,56,"One place to run your multiplayer apps.",theme.muted)
+        for i,service in ipairs(api.hosts()) do
+            local host=service;local y=94+(i-1)*102
+            api.label(16,y,host.name,theme.accent)
+            api.label(16,y+26,host.error or (not host.installed and "Install the app first" or (host.running and "Running - other computers can connect" or (host.starting and "Starting..." or "Stopped"))),theme.muted)
+            api.button(16,y+52,142,30,"Open app",function() if not api.openApp(host.app) then api.state.message="Download "..host.name.." from App Downloader." end end)
+            api.button(168,y+52,142,30,"Start",function() if host.installed then local ok,message=api.hostControl(host.id,true);api.state.message=message else api.state.message="Install "..host.name.." first." end end)
+            api.button(320,y+52,142,30,"Stop",function() local ok,message=api.hostControl(host.id,false);api.state.message=message end)
+        end
+        api.label(12,320,"Stop keeps your saved server data.",theme.muted)
+        api.label(12,346,api.state.message or "Hosting pauses when MaxwellOS is locked or powered off.",theme.muted)
+    end
+}

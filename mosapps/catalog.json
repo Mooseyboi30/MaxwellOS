@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "release": "2.8",
+  "release": "3.0",
   "packages": {
     "classic_runtime": {
       "files": [
@@ -394,9 +394,13 @@
       "files": [
         {
           "path": "rework_chatrooms.txt",
-          "bytes": 754,
-          "crc": "3446842906",
+          "bytes": 827,
+          "crc": "512655627",
           "previous": [
+            {
+              "bytes": 754,
+              "crc": "3446842906"
+            },
             {
               "bytes": 324,
               "crc": "2711554394"
@@ -417,9 +421,13 @@
         },
         {
           "path": "chatrooms/service.txt",
-          "bytes": 11395,
-          "crc": "2478343893",
+          "bytes": 11445,
+          "crc": "2229619413",
           "previous": [
+            {
+              "bytes": 11395,
+              "crc": "2478343893"
+            },
             {
               "bytes": 10972,
               "crc": "478944849"
@@ -440,12 +448,31 @@
       "files": [
         {
           "path": "rework_tic_tac_toe.txt",
-          "bytes": 550,
-          "crc": "529492160",
+          "bytes": 610,
+          "crc": "391518314",
           "previous": [
+            {
+              "bytes": 601,
+              "crc": "1083620114"
+            },
+            {
+              "bytes": 550,
+              "crc": "529492160"
+            },
             {
               "bytes": 288,
               "crc": "2650344443"
+            }
+          ]
+        },
+        {
+          "path": "tic_tac_toe/service.txt",
+          "bytes": 4892,
+          "crc": "3183134828",
+          "previous": [
+            {
+              "bytes": 4840,
+              "crc": "4098723943"
             }
           ]
         }
@@ -487,6 +514,68 @@
           ]
         }
       ]
+    },
+    {
+      "id": "paint",
+      "name": "Paint",
+      "entry": "paint.txt",
+      "files": [
+        {
+          "path": "system/apps.txt",
+          "bytes": 36456,
+          "crc": "2892513545"
+        },
+        {
+          "path": "paint.txt",
+          "bytes": 264,
+          "crc": "1812775137"
+        }
+      ],
+      "boot": true
+    },
+    {
+      "id": "calculator",
+      "name": "Calculator",
+      "entry": "calculator.txt",
+      "files": [
+        {
+          "path": "system/apps.txt",
+          "bytes": 36456,
+          "crc": "2892513545"
+        },
+        {
+          "path": "calculator.txt",
+          "bytes": 240,
+          "crc": "1711194037"
+        }
+      ],
+      "boot": true
+    },
+    {
+      "id": "settings",
+      "name": "Settings",
+      "entry": "settings.txt",
+      "files": [
+        {
+          "path": "settings.txt",
+          "bytes": 242,
+          "crc": "529938473"
+        }
+      ],
+      "boot": true
+    },
+    {
+      "id": "servers",
+      "name": "Servers",
+      "entry": "servers.txt",
+      "files": [
+        {
+          "path": "servers.txt",
+          "bytes": 1977,
+          "crc": "143824836"
+        }
+      ],
+      "boot": true
     }
   ]
 }

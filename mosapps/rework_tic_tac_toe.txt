@@ -1,14 +1,15 @@
 --[[MOS_ABOUT
 Play Tic Tac Toe with another player. Create a lobby or join an existing one; every lobby has its own board and turn checks.
 
-Requires the optional MaxwellOS Rework App Hub chip on the server. Both players open this app and join the same lobby.
+Open the Servers app to Start or Stop hosting. No separate hub chip is needed. Create a lobby, then other players find your computer through Sites and join it.
 ]]
 --@author Maxwell the cat
 -- Optional MaxwellOS Rework app. Install into sf_filedata/mosapps.
 return {
     id="rework_tic_tac_toe",
     name="Tic Tac Toe",
-    site="Maxwell Hub",
+    service="tic",
+    site="Tic Tac Toe",
     route="tic_tac_toe",
     draw=function(api) api.label(16,24,"Open this app in MaxwellOS Rework.") end
 }

@@ -1,0 +1,8 @@
+--[[MOS_ABOUT
+Calculate expressions with arithmetic, powers and scientific functions.
+
+Automatically installed when MaxwellOS starts. Cached copies work offline.
+]]
+--@author Maxwell the cat
+local api=...
+return api.systemApp("calculator")

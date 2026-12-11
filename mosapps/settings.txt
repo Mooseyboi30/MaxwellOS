@@ -1,0 +1,8 @@
+--[[MOS_ABOUT
+Customize colors and manage your local account, password and power options.
+
+Automatically installed when MaxwellOS starts. Cached copies work offline.
+]]
+--@author Maxwell the cat
+local api=...
+return api.systemApp("settings")
