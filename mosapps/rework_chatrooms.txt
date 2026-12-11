@@ -3,7 +3,8 @@
 return {
     id="rework_chatrooms",
     name="Chatrooms",
-    site="Maxwell Hub",
+    service="chatrooms",
+    site="Chatrooms",
     route="chatrooms",
     draw=function(api) api.label(16,24,"Open this app in MaxwellOS Rework.") end
 }

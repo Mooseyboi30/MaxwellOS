@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "release": "2.2",
+  "release": "2.3",
   "packages": {
     "classic_runtime": {
       "files": [
@@ -446,20 +446,25 @@
     {
       "id": "rework_chatrooms",
       "name": "Chatrooms",
-      "description": "Experimental API 3 app; multiplayer examples require MaxwellOS Rework App Hub.",
+      "description": "Saved chatroom servers hosted by your MaxwellOS 2 computer; no separate server chip.",
       "entry": "rework_chatrooms.txt",
       "files": [
         {
           "path": "rework_chatrooms.txt",
-          "bytes": 282,
-          "crc": "2733784894"
+          "bytes": 305,
+          "crc": "1844212311"
+        },
+        {
+          "path": "chatrooms/service.txt",
+          "bytes": 5569,
+          "crc": "3558630303"
         }
       ]
     },
     {
       "id": "rework_tic_tac_toe",
       "name": "Tic Tac Toe",
-      "description": "Experimental API 3 app; multiplayer examples require MaxwellOS Rework App Hub.",
+      "description": "Experimental API 3 game; requires MaxwellOS Rework App Hub.",
       "entry": "rework_tic_tac_toe.txt",
       "files": [
         {
