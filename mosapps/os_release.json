@@ -1,8 +1,8 @@
 {
   "api": 1,
   "channel": "maxwellos2",
-  "version": "8.9",
-  "notes": "Computer-wide game control blocking across apps and menus; Alt releases controls, Control resumes.",
+  "version": "9.0",
+  "notes": "Looking away releases screen controls; using the computer resumes them. World-screen apps no longer enable the cursor or lock mouse look.",
   "coreDelivery": "private",
   "activation": "Re-upload the updated computer chip."
 }
