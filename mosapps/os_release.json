@@ -1,8 +1,8 @@
 {
   "api": 1,
   "channel": "maxwellos2",
-  "version": "8.7",
-  "notes": "Notification panel no longer takes the camera or enables a cursor on world screens.",
+  "version": "8.8",
+  "notes": "Start menu blocks movement keys while preserving free camera movement on world screens.",
   "coreDelivery": "private",
   "activation": "Re-upload the updated computer chip."
 }
