@@ -1,8 +1,8 @@
 {
   "api": 1,
   "channel": "maxwellos2",
-  "version": "9.1",
-  "notes": "Computer screen clicks block primary and secondary weapon fire, including the first click after returning to the screen.",
+  "version": "9.2",
+  "notes": "Camera and game inputs lock during computer use; Alt releases the lock. A movable cursor handles screen interaction.",
   "coreDelivery": "private",
   "activation": "Re-upload the updated computer chip."
 }
