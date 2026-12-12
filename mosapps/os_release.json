@@ -1,8 +1,8 @@
 {
   "api": 1,
   "channel": "maxwellos2",
-  "version": "9.2",
-  "notes": "Camera and game inputs lock during computer use; Alt releases the lock. A movable cursor handles screen interaction.",
+  "version": "9.3",
+  "notes": "Native input capture blocks game chat during computer use while retaining app typing and Alt release.",
   "coreDelivery": "private",
   "activation": "Re-upload the updated computer chip."
 }
