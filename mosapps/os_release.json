@@ -1,8 +1,8 @@
 {
   "api": 1,
   "channel": "maxwellos2",
-  "version": "7.5",
-  "notes": "Notification center, OS version alerts, chatroom channels and moderation.",
+  "version": "8.5",
+  "notes": "Chatrooms private messages with notification bell alerts.",
   "coreDelivery": "private",
   "activation": "Re-upload the updated computer chip."
 }

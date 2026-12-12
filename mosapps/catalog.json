@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "release": "3.3",
+  "release": "3.4",
   "packages": {
     "classic_runtime": {
       "files": [
@@ -377,9 +377,13 @@
       "files": [
         {
           "path": "rework_chatrooms.txt",
-          "bytes": 1288,
-          "crc": "2766352512",
+          "bytes": 1565,
+          "crc": "3776671544",
           "previous": [
+            {
+              "bytes": 1288,
+              "crc": "2766352512"
+            },
             {
               "bytes": 1307,
               "crc": "1611280122"
@@ -420,9 +424,13 @@
         },
         {
           "path": "chatrooms/service.txt",
-          "bytes": 26326,
-          "crc": "1137146947",
+          "bytes": 32761,
+          "crc": "4045110385",
           "previous": [
+            {
+              "bytes": 26326,
+              "crc": "1137146947"
+            },
             {
               "bytes": 26237,
               "crc": "678643459"
