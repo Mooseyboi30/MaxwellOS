@@ -1,8 +1,8 @@
 {
   "api": 1,
   "channel": "maxwellos2",
-  "version": "8.8",
-  "notes": "Start menu blocks movement keys while preserving free camera movement on world screens.",
+  "version": "8.9",
+  "notes": "Computer-wide game control blocking across apps and menus; Alt releases controls, Control resumes.",
   "coreDelivery": "private",
   "activation": "Re-upload the updated computer chip."
 }
